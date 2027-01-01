@@ -219,11 +219,11 @@ function motionStrip({ start, end, events }, W) {
   }
   return el("div", { className: "strip" }, g);
 }
-function motionEvents(events, limit) {
-  return el("div", { className: "events" }, ...events.slice(0, limit).map((e) => {
-    const text = [when(e.start_ms), el("small", {}, duration(e))];
-    if (!e.file) return el("div", { className: "event" }, ...text, el("small", {}, e.error ? "Picture failed" : "No picture"));
-    const b = el("button", { className: "event" }, el("div", { className: "frame" }, orient(el("img", { src: `snapshots/${e.file}`, loading: "lazy", alt: "" }))), ...text);
+const shortDate = (ms) => { const p = parts(ms); return dateOf(p) === dateOf(parts(state.now)) ? "Today" : dateOf(p); };
+function motionPictures(events, limit) {
+  return el("div", { className: "events" }, ...events.filter((e) => e.file).slice(0, limit).map((e) => {
+    const b = el("button", { className: "event" }, el("div", { className: "frame" }, orient(el("img", { src: `snapshots/${e.file}`, loading: "lazy", alt: "" }))),
+      el("strong", {}, clock(e.start_ms)), el("small", {}, `${shortDate(e.start_ms)}, ${duration(e)}`));
     b.addEventListener("click", () => {
       $("viewer-text").textContent = `Motion ${when(e.start_ms)}, ${duration(e)}. Picture taken ${when(e.taken_ms)}.`;
       orient($("viewer-image")).src = `snapshots/${e.file}`;
@@ -231,6 +231,10 @@ function motionEvents(events, limit) {
     });
     return b;
   }));
+}
+function motionTable(events) {
+  const rows = events.slice(0, 500).map((e) => el("tr", {}, el("td", {}, when(e.start_ms)), el("td", {}, duration(e)), el("td", {}, e.file ? "Picture" : e.error ? "Picture failed" : "No picture")));
+  return el("details", {}, el("summary", {}, "List every event"), el("div", { className: "scroll" }, el("table", {}, el("tbody", {}, ...rows))));
 }
 const motionSummary = ({ events }) => (events.length ? `Last motion ${when(events[0].start_ms)} (${duration(events[0])}). ${events.length} in this range.` : "No motion recorded in this range.");
 
@@ -245,10 +249,41 @@ function titleOf(key) {
   return s ? sensorName(s) : id;
 }
 const range = () => { const end = state.now; return [end - $("hours").value * HOUR, end]; };
+const since = (ms) => { const p = parts(ms); return dateOf(p) === dateOf(parts(state.now)) ? timeOf(p) : dateOf(p); };
 function valueInto(w, s) {
   w.node.classList.toggle("alerting", !!s.alerting);
-  w.body.replaceChildren(el("div", { className: "big" }, show(s, s.value)),
-    el("div", { className: s.alerting ? "sub alert" : "sub" }, s.alerting ? "Alerting" : s.changed_ms ? `Since ${when(s.changed_ms)}` : ""));
+  const top = el("div", { className: "top" }, el("div", { className: "big" }, show(s, s.value)),
+    el("div", { className: s.alerting ? "sub alert" : "sub" }, s.alerting ? "Alerting" : s.changed_ms ? `since ${since(s.changed_ms)}` : ""));
+  if (!w.spark) { w.spark = el("div", { className: "spark" }); w.body.replaceChildren(el("div", { className: "reading" }, top, w.spark)); }
+  else w.body.firstChild.firstChild.replaceWith(top);
+}
+function sparkline({ start, end, points }) {
+  const values = points.map((p) => p[1]).filter((v) => v !== null);
+  if (!values.length) return "";
+  start = Math.min(Math.max(start, points[0][0]), end - 60e3); // fill the tile even with little history
+  // A nearly steady reading should look steady, so never zoom in past 2 units.
+  const mid = (Math.min(...values) + Math.max(...values)) / 2, half = Math.max(1, (Math.max(...values) - Math.min(...values)) / 2);
+  const x = (t) => (Math.max(start, t) - start) / (end - start) * 300, y = (v) => 37 - (v - mid + half) / (2 * half) * 34;
+  let line = "", area = "", prev = null, from = 0;
+  const stop = (t) => { line += `H${x(t)}`; area += `H${x(t)}V40H${from}Z`; };
+  for (const [t, v] of points) {
+    if (v === null) { if (prev !== null) stop(t); }
+    else if (prev === null) { from = x(t); line += `M${from} ${y(v)}`; area += `M${from} ${y(v)}`; }
+    else { line += `H${x(t)}V${y(v)}`; area += `H${x(t)}V${y(v)}`; }
+    prev = v;
+  }
+  if (prev !== null) stop(end);
+  const g = svg("svg", { viewBox: "0 0 300 40", preserveAspectRatio: "none", "aria-hidden": "true" });
+  g.append(svg("path", { class: "area", d: area }), svg("path", { class: "line", d: line }));
+  return g;
+}
+async function trendInto(w, id) {
+  const mark = $("hours").value;
+  if (w.busy || (w.mark === mark && Date.now() - w.drawn < 60000)) return;
+  w.busy = true;
+  try { w.spark.replaceChildren(sparkline(await history(id)(...range()))); w.mark = mark; w.drawn = Date.now(); }
+  catch (e) { console.warn("trend line", e.message); }
+  finally { w.busy = false; }
 }
 async function chartInto(w, s, load) {
   const mark = `${$("hours").value}|${w.body.clientWidth}|${w.body.clientHeight}|${JSON.stringify(shown.display)}`;
@@ -280,7 +315,7 @@ function build(key) {
     w.busy = true;
     try {
       const [a, b] = range(), data = await call(`api/motion?start=${a}&end=${b}`);
-      body.replaceChildren(el("p", {}, motionSummary(data)), motionStrip(data, Math.max(260, body.clientWidth)), el("div", { className: "scrolls" }, motionEvents(data.events, 24)));
+      body.replaceChildren(el("p", {}, motionSummary(data)), motionStrip(data, Math.max(260, body.clientWidth)), el("div", { className: "scrolls" }, motionPictures(data.events, 24)));
       w.mark = mark; w.drawn = Date.now();
     } catch (e) { if (!w.drawn) body.replaceChildren(el("p", { className: "sub" }, `Could not load: ${e.message}`)); }
     finally { w.busy = false; }
@@ -292,12 +327,15 @@ function build(key) {
       if (!s) return body.replaceChildren(el("p", { className: "sub" }, "Unknown sample type."));
       if (isNumeric(s)) return chartInto(w, s, async (a, b) => sampleHistory(id, a, b));
       valueInto(w, s);
-      body.append(el("div", { className: "sub" }, `Made-up data. Sensor: ${SAMPLES[id].part}`));
+      w.spark.replaceChildren(el("div", { className: "sub" }, `Made-up data. Sensor: ${SAMPLES[id].part}`));
     };
   } else w.update = () => {
     const s = sensor(id);
-    if (!s) return body.replaceChildren(el("p", { className: "sub" }, "This sensor has not been seen. It appears here once it is connected."));
-    type === "value" ? valueInto(w, s) : chartInto(w, s, history(id));
+    if (!s) return (w.spark = null), body.replaceChildren(el("p", { className: "sub" }, "This sensor has not been seen. It appears here once it is connected."));
+    if (type === "chart") return chartInto(w, s, history(id));
+    if (!w.spark) body.replaceChildren();
+    valueInto(w, s);
+    if (isNumeric(s)) trendInto(w, id);
   };
   return w;
 }
@@ -472,7 +510,7 @@ async function drawDetail() {
     if (!s) {
       const data = await call(`api/motion?${query}`);
       if (mine !== detail) return;
-      $("detail-body").replaceChildren(el("p", {}, motionSummary(data)), motionStrip(data, width), motionEvents(data.events, 200));
+      $("detail-body").replaceChildren(el("p", {}, motionSummary(data)), motionStrip(data, width), motionPictures(data.events, 200), motionTable(data.events));
       return;
     }
     if (!isNumeric(s)) {

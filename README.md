@@ -31,6 +31,7 @@ life, without the old Java client.
 | Motion timeline with pictures | ✅ |
 | Drag-and-drop layout, shared by everyone | ✅ |
 | Celsius/Fahrenheit, clock, date, and time zone | ✅ |
+| Nine themes, including high contrast | ✅ |
 | Changing appliance settings | ❌ By design |
 
 | Appliance | Status |

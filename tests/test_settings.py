@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from netbotz_dashboard.settings import Conflict, Settings, SettingsError, parse, validate
+from netbotz_dashboard.settings import CHOICES, Conflict, Settings, SettingsError, parse, validate
 
 EXAMPLE = (Path(__file__).parent.parent / "dashboard.conf-example").read_text()
 
@@ -91,3 +91,11 @@ def test_backups_are_limited(conf):
 def test_bad_settings_are_refused(bad):
     with pytest.raises(SettingsError):
         validate(bad)
+
+
+def test_every_theme_is_styled_and_offered():
+    static = Path(__file__).parent.parent / "netbotz_dashboard" / "static"
+    css, page = (static / "style.css").read_text(), (static / "index.html").read_text()
+    for theme in CHOICES["display", "theme"]:
+        assert f'<option value="{theme}">' in page
+        assert theme == "auto" or f":root[data-theme={theme}]" in css

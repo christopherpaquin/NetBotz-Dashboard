@@ -15,7 +15,7 @@ time_format = 24h
 date_format = ymd
 # A name such as America/New_York, or "browser" to use each viewer's own
 time_zone = browser
-# light, dark or auto
+# auto, light, dark, midnight, slate, terminal, amber, paper or contrast
 theme = auto
 
 [camera]

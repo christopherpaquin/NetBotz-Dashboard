@@ -19,7 +19,17 @@ CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
     ("display", "temperature"): ("C", "F"),
     ("display", "time_format"): ("24h", "12h"),
     ("display", "date_format"): ("ymd", "mdy", "dmy"),
-    ("display", "theme"): ("auto", "light", "dark"),
+    ("display", "theme"): (
+        "auto",
+        "light",
+        "dark",
+        "midnight",
+        "slate",
+        "terminal",
+        "amber",
+        "paper",
+        "contrast",
+    ),
     ("camera", "rotate"): ("0", "90", "180", "270"),
     ("camera", "flip"): ("none", "horizontal", "vertical"),
 }
