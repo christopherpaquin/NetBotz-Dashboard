@@ -23,7 +23,8 @@ versions may differ. Nothing here comes from decompiling Schneider software.
 
 - ⚠️ Answers can hold **private details**. The appliance blanks some passwords
   (type `password-val`), but alert actions showed us an SNMP community, e-mail
-  addresses, and phone numbers in plain text. Do not post full answers.
+  addresses, and phone numbers in plain text. `nbLocationData` can hold your
+  street address. Do not post full answers.
 - Ask for one thing at a time. The appliance is slow, and its own page asks only
   every 5 seconds.
 - After a rejected login, stop and check the password instead of retrying.
@@ -208,8 +209,57 @@ Network counters refresh only about every 15 seconds.
 
 ## ✏️ Changing settings
 
-Not documented yet. Advanced View changes settings through the same web server,
-but we have not recorded those requests, and this project does not send any.
+This dashboard does not change settings. These requests are what Advanced View
+sends, and we repeated both with our own code. We tried only the time servers
+and the location notes.
+
+⚠️ **A wrong value can cut the appliance off from your network.** Before you
+change anything, save the old answer, and have a way to reach the unit.
+
+Changes are a `POST` to `/xmlWrite` with a form field named `WRITE`:
+
+```bash
+curl -sk -u "$NBUSER" --data-urlencode "WRITE=$CHANGE" "$NB/xmlWrite"
+```
+
+**A setting**, here the time servers, is replaced as a whole. Query it first and
+send every field back, not only the one you change:
+
+```xml
+<variable-write><variable-add updateifexists="yes">
+  <variable varid="nbNTP" class="nbNTPSettings" classpath="/nbNTPSettings" persistent="yes">
+    <struct-val>
+      <struct-element fieldid="enable"><bool-val val="true"/></struct-element>
+      <struct-element fieldid="ntp1"><string-val>192.0.2.10</string-val></struct-element>
+      <struct-element fieldid="ntp2"><string-val>192.0.2.11</string-val></struct-element>
+      <struct-element fieldid="ntp3"><string-val></string-val></struct-element>
+    </struct-val>
+  </variable>
+</variable-add></variable-write>
+```
+
+**A detail of something**, such as the location of the unit, uses `meta-add`:
+
+```xml
+<variable-write><meta-add updateifexists="yes" varid="nbBaseEnclosure">
+  <metadata slotid="nbLocationData"><struct-val>
+    <struct-element fieldid="NOTES"><string-val>Top shelf</string-val></struct-element>
+  </struct-val></metadata>
+</meta-add></variable-write>
+```
+
+The answer has one result for each change. A failure still has status 200, so
+look for `result="general-error"`, then query the value again to be sure:
+
+```xml
+<variable-write-results>
+  <variable-write-result op="variable-add" varid="nbNTP" />
+  <variable-write-result op="transaction" />
+</variable-write-results>
+```
+
+Fields of type `password-val` come back blank when read. We have not tested what
+sending a blank one does, so it may erase the password.
 
 ---
 

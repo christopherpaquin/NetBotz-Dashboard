@@ -35,3 +35,9 @@
 **Decision:** A standalone guide with runnable examples, each one run against a real unit. Changing settings is listed as not documented rather than guessed.
 **Why:** The interface is undocumented elsewhere, and the guide should help people who do not use this dashboard.
 **Progress:** done
+
+## 2027-01-01 14:55
+**Task:** Find out whether settings can be written.
+**Decision:** They can, through /xmlWrite. Documented, but not in the dashboard yet.
+**Why:** A settings page needs its own password, old and new values side by side, and a read-back. Password fields read as blank, so a naive read-modify-write of SNMP or mail settings could erase them.
+**Progress:** NTP and location notes written and restored on a real unit.
