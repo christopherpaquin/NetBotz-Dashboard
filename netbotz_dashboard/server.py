@@ -12,6 +12,7 @@ import json
 import logging
 import re
 import ssl
+import threading
 import time
 import urllib.parse
 from collections.abc import Callable
@@ -20,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from .alerts import DeliveryError, Sender
 from .client import ApplianceError, Client
 from .collector import Collector
 from .config import Config
@@ -41,10 +43,20 @@ MAX_BODY = 64 * 1024
 
 
 class App:
-    def __init__(self, config: Config, client: Client, store: Store, collector: Collector):
+    def __init__(
+        self,
+        config: Config,
+        client: Client,
+        store: Store,
+        collector: Collector,
+        settings: Settings,
+        sender: Sender | None = None,
+    ) -> None:
         self.config, self.client = config, client
         self.store, self.collector = store, collector
-        self.settings = Settings(config.settings_file)
+        self.settings, self.sender = settings, sender
+        self._test_lock = threading.Lock()
+        self._tested = 0.0
         # Lets open pages notice an update and reload themselves.
         files = b"".join((STATIC / name).read_bytes() for name, _ in ASSETS.values())
         self.build = hashlib.sha256(files).hexdigest()[:12]
@@ -61,6 +73,15 @@ class App:
         wanted = f"{self.config.dash_user}:{self.config.dash_password}".encode()
         return hmac.compare_digest(given, wanted)
 
+    def test_alert(self) -> None:
+        if self.sender is None:
+            raise ValueError("SLACK_WEBHOOK_URL is not set in .env")
+        with self._test_lock:
+            if time.monotonic() - self._tested < 10 and self._tested:
+                raise ValueError("wait a few seconds between tests")
+            self._tested = time.monotonic()
+        self.sender.test()
+
     def status(self) -> dict[str, Any]:
         return {
             "build": self.build,
@@ -74,6 +95,12 @@ class App:
             "sensors": self.store.sensors(),
             "product": self.collector.product,
             "network": self.collector.network.status if self.collector.network else None,
+            "alerts": {
+                "levels": self.store.alert_levels(),
+                "recent": self.store.recent_alerts(),
+                "slack": self.sender is not None,
+                "error": self.sender.error if self.sender else None,
+            },
             "speaker": {
                 "sounds": [{"id": s.id, "label": s.label} for s in self.collector.sounds]
                 if self.config.speaker_test
@@ -123,22 +150,23 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 400)
 
     def do_PUT(self) -> None:
-        self._change("/api/settings", self._save)
+        self._change({"/api/settings": self._save})
 
     def do_POST(self) -> None:
-        self._change("/api/speaker-test", self._play)
+        self._change({"/api/speaker-test": self._play, "/api/alert-test": self._test_alert})
 
-    def _change(self, path: str, action: Callable[[dict[str, Any]], None]) -> None:
+    def _change(self, actions: dict[str, Callable[[dict[str, Any]], None]]) -> None:
         try:
-            body = self._body(path)
-            if body is not None:
+            action = actions.get(urllib.parse.urlsplit(self.path).path)
+            body = self._body(action is not None)
+            if action and body is not None:
                 action(body)
         except (ConnectionError, TimeoutError, ssl.SSLError):
             self.close_connection = True
         except ApplianceError as exc:
             self._json({"error": str(exc)}, 502)
 
-    def _body(self, path: str) -> dict[str, Any] | None:
+    def _body(self, known: bool) -> dict[str, Any] | None:
         """The checked JSON body of a request that changes something, or None
         if it was refused and answered."""
         self.close_connection = True
@@ -151,7 +179,7 @@ class Handler(BaseHTTPRequestHandler):
         raw = self.rfile.read(int(length))
         if not self._login():
             return None
-        if urllib.parse.urlsplit(self.path).path != path:
+        if not known:
             self._json({"error": "not found"}, 404)
             return None
         # A page on another site cannot send JSON here without a CORS preflight,
@@ -176,6 +204,15 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             return self._json({"error": str(exc)}, 409)
         self._json({"tests": self.app.store.sound_tests()})
+
+    def _test_alert(self, body: dict[str, Any]) -> None:
+        try:
+            self.app.test_alert()
+        except ValueError as exc:
+            return self._json({"error": str(exc)}, 409)
+        except DeliveryError as exc:
+            return self._json({"error": str(exc)}, 502)
+        self._json({"ok": True})
 
     def _save(self, body: dict[str, Any]) -> None:
         try:

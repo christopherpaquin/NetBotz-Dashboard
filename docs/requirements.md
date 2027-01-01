@@ -50,4 +50,7 @@
 - The dashboard always uses HTTPS and a login. The only file it can
   change is `dashboard.conf`; connection settings and passwords are in another file that
   it never returns.
+- Warning levels are evaluated in one place, on the server, after every poll
+  attempt. A level change and its message are saved in one transaction; delivery
+  is at least once.
 - Saving is refused if the file changed since the page loaded it.

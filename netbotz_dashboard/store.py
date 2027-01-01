@@ -22,6 +22,11 @@ CREATE TABLE IF NOT EXISTS snapshot (
   sensor TEXT NOT NULL, event_ms INTEGER NOT NULL, taken_ms INTEGER,
   file TEXT, error TEXT, PRIMARY KEY (sensor, event_ms)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS sound_test (ms INTEGER PRIMARY KEY, label TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS alert_level (sensor TEXT PRIMARY KEY, level INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS alert (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER NOT NULL, sensor TEXT NOT NULL,
+  label TEXT NOT NULL, level INTEGER NOT NULL, text TEXT NOT NULL,
+  sent INTEGER NOT NULL, error TEXT);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -180,6 +185,44 @@ class Store:
             ).fetchall()
         return [dict(r) for r in rows]
 
+    def alert_levels(self) -> dict[str, int]:
+        """Sensors that are not OK now."""
+        with self._lock:
+            return dict(self._db.execute("SELECT sensor, level FROM alert_level").fetchall())
+
+    def record_alerts(
+        self, now_ms: int, changes: list[tuple[str, str, int, str]], gone: list[str], sent: int
+    ) -> None:
+        """Save new levels and queue their messages together. `gone` sensors
+        have no limits any more, so they are cleared without a message."""
+        with self._lock, self._db:
+            for sensor, label, level, text in changes:
+                if level:
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO alert_level VALUES (?,?)", (sensor, level)
+                    )
+                else:
+                    self._db.execute("DELETE FROM alert_level WHERE sensor=?", (sensor,))
+                self._db.execute(
+                    "INSERT INTO alert (ms, sensor, label, level, text, sent) VALUES (?,?,?,?,?,?)",
+                    (now_ms, sensor, label, level, text, sent),
+                )
+            self._db.executemany("DELETE FROM alert_level WHERE sensor=?", [(g,) for g in gone])
+
+    def waiting_alerts(self) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM alert WHERE sent=0 ORDER BY id LIMIT 50")
+            return [dict(r) for r in rows.fetchall()]
+
+    def close_alert(self, number: int, sent: int, error: str | None) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE alert SET sent=?, error=? WHERE id=?", (sent, error, number))
+
+    def recent_alerts(self, limit: int = 50) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM alert ORDER BY id DESC LIMIT ?", (limit,))
+            return [dict(r) for r in rows.fetchall()]
+
     def add_sound_test(self, ms: int, label: str) -> None:
         with self._lock, self._db:
             self._db.execute("INSERT OR REPLACE INTO sound_test VALUES (?,?)", (ms, label))
@@ -212,6 +255,7 @@ class Store:
                 "(SELECT MAX(n.ms) FROM sample n WHERE n.sensor=sample.sensor AND n.ms<?)",
                 (samples_before, samples_before),
             )
+            self._db.execute("DELETE FROM alert WHERE ms<?", (samples_before,))
             rows = self._db.execute(
                 "SELECT sensor, event_ms, file FROM snapshot WHERE event_ms<? OR event_ms NOT IN"
                 " (SELECT event_ms FROM snapshot ORDER BY event_ms DESC LIMIT ?)",

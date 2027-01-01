@@ -19,7 +19,7 @@
     </select></label>
     <button id="edit">Edit</button>
     <span id="edit-bar" class="row" hidden>
-      <button id="add">Add widget</button><button id="options">Settings</button>
+      <button id="add">Add widget</button><button id="levels-open">Warning levels</button><button id="options">Settings</button>
       <button id="reset">Automatic layout</button><button id="cancel">Cancel</button><button id="save" class="primary">Save for everyone</button>
     </span>
   </div>
@@ -44,6 +44,14 @@
     <label>Seconds between pictures <input name="refresh" type="number" min="1" max="60" required></label>
     <p>Changes preview right away. Press “Save for everyone” to keep them.</p>
     <button>Done</button>
+  </form></dialog>
+
+<dialog id="levels"><h2>Warning levels for everyone</h2>
+  <p>Leave a box empty for no limit. A reading has to stay past a limit for a minute before it counts.</p>
+  <form id="levels-form" method="dialog"><div class="scrollx"><table><thead><tr><th>Sensor</th><th>Critical below</th><th>Warning below</th><th>Warning above</th><th>Critical above</th></tr></thead><tbody id="levels-numbers"></tbody></table></div>
+    <div class="scrollx"><table><thead><tr><th>Sensor</th><th>Level</th><th>When it is</th></tr></thead><tbody id="levels-states"></tbody></table></div>
+    <p id="levels-error" role="alert"></p>
+    <div class="row"><button type="button" id="levels-suggest">Fill in suggestions</button><button type="button" id="levels-cancel">Cancel</button><button type="submit" class="primary">Done</button></div>
   </form></dialog>
 
 <dialog id="detail"><form method="dialog"><button>Close</button></form><h2 id="detail-title"></h2>

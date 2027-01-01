@@ -14,6 +14,7 @@ from netbotz_dashboard.client import Client
 from netbotz_dashboard.collector import Collector
 from netbotz_dashboard.config import ConfigError, load
 from netbotz_dashboard.server import App, Server, tls_context
+from netbotz_dashboard.settings import Settings
 from netbotz_dashboard.setup_env import complete
 from netbotz_dashboard.store import Store
 
@@ -37,7 +38,8 @@ def site(appliance, cert, tmp_path, monkeypatch):
     collector = Collector(c, store, tmp_path / "snapshots")
     appliance.body = document(NOW, motion([(NOW - 9000, 0), (NOW - 1000, 1)]))
     collector.poll_once()
-    server = Server(App(config, c, store, collector), tls_context(config))
+    app = App(config, c, store, collector, Settings(config.settings_file))
+    server = Server(app, tls_context(config))
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def get(path, login="me:pw"):
@@ -192,3 +194,21 @@ def test_speaker_test_can_be_turned_off(site, appliance):
     assert app.status()["speaker"]["sounds"] == []
     assert put("/api/speaker-test", {"sound": "beep"}, method="POST")[0] == 403
     assert not any("testalertact" in r for r in appliance.requests)
+
+
+def test_alert_test_message(site):
+    app = site[0].app
+    path = "/api/alert-test"
+    assert put(path, {}, login=None, method="POST")[0] == 401
+    assert put(path, {}, method="POST")[0] == 409  # Slack is not set up
+
+    class Fake:
+        error, sent = None, 0
+
+        def test(self):
+            self.sent += 1
+
+    app.sender = Fake()
+    assert put(path, {}, method="POST")[0] == 200
+    assert put(path, {}, method="POST")[0] == 409
+    assert app.sender.sent == 1 and app.status()["alerts"]["slack"] is True

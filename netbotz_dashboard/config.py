@@ -30,6 +30,7 @@ class Config:
     snmp_version: int
     snmp_port: int
     speaker_test: bool
+    slack_webhook: str
     poll_seconds: int
     settings_file: Path
     sample_days: int
@@ -77,6 +78,9 @@ def load(path: Path) -> Config:
     fingerprint = (env.get("NETBOTZ_FINGERPRINT") or "").replace(":", "").lower()
     if tls and not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
         raise ConfigError("NETBOTZ_FINGERPRINT must be a SHA-256 fingerprint")
+    webhook = env.get("SLACK_WEBHOOK_URL", "")
+    if webhook and not re.fullmatch(r"https://[A-Za-z0-9.\-]+(:[0-9]+)?/\S+", webhook):
+        raise ConfigError("SLACK_WEBHOOK_URL must be an https address")
     return Config(
         host=need("NETBOTZ_HOST"),
         port=number("NETBOTZ_PORT", 443 if tls else 80, 1, 65535),
@@ -94,6 +98,7 @@ def load(path: Path) -> Config:
         snmp_version=number("SNMP_VERSION", 1, 1, 2),
         snmp_port=number("SNMP_PORT", 161, 1, 65535),
         speaker_test=flag("SPEAKER_TEST", True),
+        slack_webhook=webhook,
         data_dir=Path(need("DATA_DIR")).expanduser(),
         poll_seconds=number("POLL_SECONDS", 5, 2, 300),
         settings_file=path.with_name("dashboard.conf"),

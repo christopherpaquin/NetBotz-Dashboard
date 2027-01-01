@@ -15,6 +15,8 @@ import zoneinfo
 from pathlib import Path
 from typing import Any
 
+from .alerts import parse_rule
+
 CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
     ("display", "temperature"): ("C", "F"),
     ("display", "time_format"): ("24h", "12h"),
@@ -34,8 +36,11 @@ CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
     ("camera", "rotate"): ("0", "90", "180", "270"),
     ("camera", "flip"): ("none", "horizontal", "vertical"),
 }
-WIDGET_RE = re.compile(r"(camera|status|motion|device|(value|chart|sample):[A-Za-z0-9_.\-]{1,128})")
-SECTIONS = ("display", "camera", "layout")
+WIDGET_RE = re.compile(
+    r"(camera|status|motion|device|alerts|(value|chart|gauge|sample):[A-Za-z0-9_.\-]{1,128})"
+)
+SENSOR_RE = re.compile(r"[A-Za-z0-9_.\-]{1,128}")
+SECTIONS = ("display", "camera", "levels", "layout")
 COLUMNS, MAX_ROW, MAX_HEIGHT, MAX_WIDGETS = 12, 500, 40, 200
 BACKUPS = 10
 
@@ -56,7 +61,12 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
     if not all(isinstance(s, dict) for s in sections.values()):
         raise SettingsError("malformed section")
     known = {"display": {"title", "time_zone"}, "camera": {"refresh"}}
-    clean: dict[str, dict[str, Any]] = {"display": {}, "camera": {}, "layout": {}}
+    clean: dict[str, dict[str, Any]] = {
+        "display": {},
+        "camera": {},
+        "levels": {},
+        "layout": {},
+    }
     for section, extra in known.items():
         allowed = extra | {k for s, k in CHOICES if s == section}
         for key in sections[section]:
@@ -82,6 +92,20 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
     if not re.fullmatch(r"[0-9]{1,2}", refresh) or not 1 <= int(refresh) <= 60:
         raise SettingsError("refresh must be 1 to 60 seconds")
     clean["camera"]["refresh"] = int(refresh)
+
+    if len(sections["levels"]) > MAX_WIDGETS:
+        raise SettingsError("too many warning levels")
+    for sensor, rule in sections["levels"].items():
+        if not SENSOR_RE.fullmatch(str(sensor)):
+            raise SettingsError(f"[levels] has a bad sensor name: {str(sensor)[:60]}")
+        text = " ".join(str(rule).split())
+        if not text.isprintable() or len(text) > 120:
+            raise SettingsError(f"[levels] {sensor} is not valid")
+        try:
+            parse_rule(text)
+        except ValueError as exc:
+            raise SettingsError(f"[levels] {sensor} {exc}") from exc
+        clean["levels"][sensor] = text
 
     if len(sections["layout"]) > MAX_WIDGETS:
         raise SettingsError("too many widgets")
@@ -185,11 +209,14 @@ class Settings:
             return {**self._good, "version": version, "error": error}
 
     def save(self, data: Any, version: str) -> None:
-        clean = validate(data)
+        validate(data)
         with self._lock:
             text, now = self._read()
             if now != version:
                 raise Conflict("The settings were changed by someone else. Reload and try again.")
+            # A page from an older version does not know newer sections, so a
+            # missing one is kept. An empty one is a request to clear it.
+            clean = validate({**parse(text), **data})
             updated = update_text(text, clean)
             if parse(updated) != clean:
                 raise SettingsError("could not update dashboard.conf safely; edit it by hand")

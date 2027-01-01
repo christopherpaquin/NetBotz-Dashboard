@@ -8,15 +8,22 @@ import os
 import signal
 import sys
 import threading
+import time
 from pathlib import Path
 
 from . import __version__
+from .alerts import Alerter, Sender, Slack
 from .client import Client
 from .collector import Collector
 from .config import ConfigError, load
 from .server import App, Server, tls_context
+from .settings import Settings
 from .snmp import NetworkMonitor, Snmp
 from .store import Store
+
+
+def now_ms() -> int:
+    return time.time_ns() // 1_000_000
 
 
 def main() -> int:
@@ -47,18 +54,33 @@ def main() -> int:
         network = NetworkMonitor(
             Snmp(config.host, config.snmp_port, config.snmp_community, config.snmp_version)
         )
+    settings = Settings(config.settings_file)
+    alerter = Alerter(store, settings, now_ms(), bool(config.slack_webhook))
     collector = Collector(
         client, store, snapshots, poll_seconds=config.poll_seconds,
         sample_days=config.sample_days, snapshot_days=config.snapshot_days,
-        snapshot_max=config.snapshot_max, network=network,
+        snapshot_max=config.snapshot_max, network=network, alerter=alerter,
     )  # fmt: skip
+    sender = None
+    if config.slack_webhook:
+
+        def title() -> str:
+            chosen = settings.current()["display"]["title"]
+            return chosen if chosen != "auto" else collector.product.get("model") or "NetBotz"
+
+        sender = Sender(store, Slack(config.slack_webhook), title, now_ms)
     try:
-        server = Server(App(config, client, store, collector), tls_context(config))
+        app = App(config, client, store, collector, settings, sender)
+        server = Server(app, tls_context(config))
     except OSError as exc:
         logging.error("cannot listen on %s:%s: %s", config.bind, config.listen_port, exc)
         return 1
     worker = threading.Thread(target=collector.run, name="collector", daemon=True)
     worker.start()
+    if sender:
+        threading.Thread(
+            target=sender.run, args=(collector.stopping,), name="alerts", daemon=True
+        ).start()
     if network:
         threading.Thread(target=collector.run_network, name="network", daemon=True).start()
     signal.signal(

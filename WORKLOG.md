@@ -17,3 +17,9 @@
 **Decision:** Wrote a small SNMP GET client instead of depending on net-snmp. The speaker test may run only alert actions whose class plays audio. Pages reload themselves when the server's files change.
 **Why:** No dependencies is a goal. The same test request can also send e-mail and SMS. A page left open ran old code against new settings and showed the wrong title.
 **Progress:** done
+
+## 2027-01-01 13:21
+**Task:** Warning levels, gauges, Slack alerts.
+**Decision:** One message per level change, with a one-minute hold and a return margin; no reminders. Slack errors shown to users are fixed texts, never the original error.
+**Why:** A reading wobbling at a limit must not flood the channel. Network errors can contain the webhook address, which is a secret.
+**Progress:** done

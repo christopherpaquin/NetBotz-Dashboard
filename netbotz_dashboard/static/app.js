@@ -109,6 +109,70 @@ function sampleHistory(type, start, end) {
   return { start, end, points, stats: null };
 }
 
+// ---- Warning levels ----
+const WORDS = ["OK", "Warning", "Critical"];
+const toC = (f) => (f - 32) * 5 / 9;
+function parseRule(text) { // the server has already checked it
+  if (!text) return null;
+  const w = text.split(" ");
+  if (w[0] === "warning" || w[0] === "critical") return { level: WORDS.findIndex((x) => x.toLowerCase() === w[0]), state: w.slice(1).join(" ") };
+  return { limits: w.map((x) => (x === "-" ? null : x.endsWith("F") ? toC(parseFloat(x)) : parseFloat(x))) };
+}
+const ruleOf = (s) => parseRule(shown.levels[s.id]);
+const limitsOf = (s) => ruleOf(s)?.limits?.map((v) => (v === null ? null : convert(s, v))) ?? null;
+// The server decides the level, so the page and Slack always agree.
+// Without limits here, an alarm set up in the NetBotz itself is shown instead.
+const ownAlarm = (s) => s.alerting && !state.settings.levels[s.id];
+const levelOf = (s) => state.alerts.levels[s.id] ?? (ownAlarm(s) ? 2 : state.settings.levels[s.id] && s.value !== null ? 0 : null);
+const levelTag = (n) => el("span", { className: `level l${n}` }, WORDS[n]);
+function markLevel(w, s) { const n = levelOf(s); w.node.classList.toggle("l1", n === 1); w.node.classList.toggle("l2", n === 2); }
+function gaugeRange(s, limits) {
+  const given = (limits || []).filter((v) => v !== null), percent = unit(s) === "%";
+  let lo, hi;
+  if (given.length > 1 && given.at(-1) > given[0]) { const pad = (given.at(-1) - given[0]) / 4; lo = given[0] - pad; hi = given.at(-1) + pad; }
+  else if (given.length) { const pad = Math.max(Math.abs(given[0]) / 2, 10); lo = given[0] - pad; hi = given[0] + pad; }
+  else if (isTemp(s)) { lo = convert(s, 0); hi = convert(s, 50); }
+  else if (percent) { lo = 0; hi = 100; }
+  else { const v = Math.abs(s.value ?? 0), top = 10 ** Math.ceil(Math.log10(Math.max(1, v * 1.2))); lo = s.value < 0 ? -top : 0; hi = top; }
+  if (percent) { lo = Math.max(0, lo); hi = Math.min(100, hi); }
+  if (isRate(s)) lo = Math.max(0, lo);
+  return hi > lo ? [lo, hi] : [lo, lo + 1];
+}
+function gaugeInto(w, s) {
+  const limits = limitsOf(s), [lo, hi] = gaugeRange(s, limits), v = convert(s, s.value), n = levelOf(s);
+  const at = (x) => Math.PI * (1 - (Math.min(hi, Math.max(lo, x)) - lo) / (hi - lo));
+  const point = (a, r) => `${(110 + r * Math.cos(a)).toFixed(2)} ${(104 - r * Math.sin(a)).toFixed(2)}`;
+  const arc = (a, b, name) => svg("path", { class: name, d: `M${point(at(a), 84)}A84 84 0 0 1 ${point(at(b), 84)}` });
+  const g = svg("svg", { viewBox: "0 0 220 128", role: "img", "aria-label": `${s.label}: ${show(s, s.value)}${n === null ? "" : ", " + WORDS[n]}` });
+  const given = (limits || []).some((x) => x !== null);
+  if (given) {
+    const [lc, lw, hw, hc] = limits, zones = [], gap = (hi - lo) * 0.008;
+    let from = lo;
+    const upTo = (x, name) => { if (x !== null && x > from) { zones.push([from, Math.min(x, hi), name]); from = x; } };
+    upTo(lc, "g2"); upTo(lw, "g1"); upTo(hw ?? hc ?? hi, "g0"); if (hw !== null) upTo(hc ?? hi, "g1"); upTo(hi, hc !== null ? "g2" : "g0");
+    zones.forEach(([a, b, name], i) => b > lo && g.append(arc(i ? a + gap : a, i < zones.length - 1 ? b - gap : b, name)));
+  } else { g.append(arc(lo, hi, "track")); if (v !== null && v > lo) g.append(arc(lo, v, "fill")); }
+  if (v !== null) g.append(svg("line", { class: "needle", x1: 110, y1: 104, x2: point(at(v), 68).split(" ")[0], y2: point(at(v), 68).split(" ")[1] }), svg("circle", { class: "hub", cx: 110, cy: 104, r: 6 }));
+  const end = (x) => (isRate(s) ? rate(x) : String(Math.round(x)));
+  g.append(svg("text", { x: 26, y: 122, "text-anchor": "middle" }, end(lo)), svg("text", { x: 194, y: 122, "text-anchor": "middle" }, end(hi)));
+  w.body.replaceChildren(el("div", { className: "gauge" }, g, el("div", { className: "big" }, show(s, s.value)), ...(n === null ? [] : [levelTag(n)])));
+  markLevel(w, s);
+}
+function alertsInto(w) {
+  const a = state.alerts, active = [...Object.entries(a.levels), ...state.sensors.filter(ownAlarm).map((s) => [s.id, 2])];
+  const head = active.length ? active.map(([k, n]) => el("p", {}, levelTag(n), ` ${k === "appliance" ? "NetBotz is not answering" : sensor(k) ? `${sensorName(sensor(k))}: ${show(sensor(k), sensor(k).value)}${ownAlarm(sensor(k)) ? " (the NetBotz’s own alarm, not sent to Slack)" : ""}` : k}`))
+    : [Object.keys(shown.levels).length ? el("p", {}, levelTag(0), " Nothing needs attention") : el("p", { className: "sub" }, "No warning levels are set. Press Edit, then Warning levels.")];
+  const sent = (r) => (r.sent === 1 ? "Sent to Slack" : r.sent === 0 ? "Waiting to send" : r.error ? `Not sent: ${r.error}` : "");
+  const test = el("button", {}, "Send test"), note = el("span", { className: "sub" }, w.note || (!a.slack ? "Slack is not set up" : a.error ? `Slack problem: ${a.error}` : "Slack is set up"));
+  test.hidden = !a.slack; test.disabled = Date.now() < (w.until || 0);
+  test.onclick = async () => {
+    test.disabled = true; w.until = Date.now() + 10500; w.note = "Sending…"; note.textContent = w.note;
+    try { await call("api/alert-test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); w.note = "Test sent. Check Slack."; } catch (e) { w.note = `Not sent: ${e.message}`; }
+    note.textContent = w.note; setTimeout(() => { w.note = ""; w.update(); }, 10500);
+  };
+  w.body.replaceChildren(...head, el("div", { className: "row" }, note, test), el("table", {}, el("tbody", {}, ...a.recent.map((r) => el("tr", {}, el("td", {}, when(r.ms)), el("td", {}, levelTag(r.level)), el("td", {}, `${r.label} ${r.text}`), el("td", { className: "sub" }, sent(r)))))));
+}
+
 // ---- Camera ----
 function orient(img) {
   const { rotate, flip } = shown.camera;
@@ -177,8 +241,11 @@ function lineChart(s, { start, end, points }, W, H, onZoom) {
   const x = (t) => L + (t - start) / (end - start) * (W - L - R), y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
   const at = (e) => { const r = g.getBoundingClientRect(); return Math.min(end, Math.max(start, start + ((e.clientX - r.left) / r.width * W - L) / (W - L - R) * (end - start))); };
   const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${s.label} over time, in ${unit(s)}` });
+  const limits = isNumeric(s) && sensor(s.id) ? limitsOf(s) : null;
   for (let v = lo; v <= hi + step / 2; v += step) g.append(svg("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }), svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, isRate(s) ? rate(v) : String(+v.toFixed(2))));
   timeAxis(g, start, end, x, H - B, W);
+  // Limits outside the graph are left out rather than squashing the readings.
+  limits?.forEach((v, i) => { if (v !== null && v >= lo && v <= hi) g.append(svg("line", { class: `limit l${i % 3 ? 1 : 2}`, x1: L, x2: W - R, y1: y(v), y2: y(v) })); });
   // The appliance records changes only, so a value holds until the next one.
   let d = "", prev = null;
   for (const [t, v] of pts) {
@@ -258,6 +325,7 @@ function titleOf(key) {
   if (type === "camera") return "Camera";
   if (type === "status") return "All sensors";
   if (type === "device") return "Device";
+  if (type === "alerts") return "Alerts";
   if (type === "motion") return "Motion";
   if (type === "sample") return SAMPLES[id]?.label || id;
   const s = sensor(id);
@@ -266,9 +334,9 @@ function titleOf(key) {
 const range = () => { const end = state.now; return [end - $("hours").value * HOUR, end]; };
 const since = (ms) => { const p = parts(ms); return dateOf(p) === dateOf(parts(state.now)) ? timeOf(p) : dateOf(p); };
 function valueInto(w, s) {
-  w.node.classList.toggle("alerting", !!s.alerting);
-  const top = el("div", { className: "top" }, el("div", { className: "big" }, show(s, s.value)),
-    el("div", { className: s.alerting ? "sub alert" : "sub" }, s.alerting ? "Alerting" : s.changed_ms ? `since ${since(s.changed_ms)}` : ""));
+  markLevel(w, s);
+  const n = levelOf(s), top = el("div", { className: "top" }, el("div", { className: "big" }, show(s, s.value)),
+    el("div", { className: "sub" }, n ? levelTag(n) : s.changed_ms ? `since ${since(s.changed_ms)}` : ""));
   if (!w.spark) { w.spark = el("div", { className: "spark" }); w.body.replaceChildren(el("div", { className: "reading" }, top, w.spark)); }
   else w.body.firstChild.firstChild.replaceWith(top);
 }
@@ -301,7 +369,7 @@ async function trendInto(w, load) {
   finally { w.busy = false; }
 }
 async function chartInto(w, s, load) {
-  const mark = `${$("hours").value}|${w.body.clientWidth}|${w.body.clientHeight}|${JSON.stringify(shown.display)}`;
+  const mark = `${$("hours").value}|${w.body.clientWidth}|${w.body.clientHeight}|${JSON.stringify([shown.display, shown.levels])}`;
   if (w.busy || (w.mark === mark && (Date.now() - w.drawn < 30000 || w.body.matches(":hover")))) return;
   w.busy = true;
   try {
@@ -362,7 +430,7 @@ function trafficMirror({ start, end }, received, sent) {
 const rates = () => ["received", "sent"].map((k) => sensor(`snmp.${k}`)?.value ?? null);
 function networkInto(w, s) {
   const n = state.network, [rx, tx] = rates(), text = (v) => (v === null ? "–" : rate(v));
-  w.node.classList.toggle("alerting", !!s.alerting);
+  markLevel(w, s);
   const top = el("div", { className: "top" }, el("div", { className: "big" }, show(s, s.value)),
     el("div", { className: "sub" }, n.ok ? `${rate(n.speed)}${n.errors ? `, ${n.errors} errors` : ", no errors"}` : "No SNMP answer"),
     el("div", { className: "rates" }, el("span", { className: "rx", title: "Received by the NetBotz" }, el("i", {}, "↓ "), text(rx)), el("span", { className: "tx", title: "Sent by the NetBotz" }, el("i", {}, "↑ "), text(tx))));
@@ -385,14 +453,15 @@ function build(key) {
   const [type, id] = key.split(":");
   const body = el("div", { className: "body" }), title = el("h2"), node = el("section", { className: "widget" }, title, body);
   const w = { node, body, title, update() {} };
-  const clickable = type === "motion" || type === "value" || type === "chart";
+  const clickable = type === "motion" || type === "value" || type === "chart" || type === "gauge";
   title.append(clickable ? el("button", { title: "Open a closer look", onclick: () => !editing && openDetail(type === "motion" ? "motion" : id) }, titleOf(key)) : titleOf(key));
   node.classList.toggle("graph", type === "chart");
   if (type === "camera") cameraWidget(w);
+  else if (type === "alerts") w.update = () => alertsInto(w);
   else if (type === "device") w.update = () => body.replaceChildren(el("div", { className: "facts" }, ...deviceFacts()));
   else if (type === "status") w.update = () => {
-    const list = [...state.sensors].sort((a, b) => b.alerting - a.alerting || (a.value === null) - (b.value === null) || a.label.localeCompare(b.label));
-    body.replaceChildren(el("table", {}, el("tbody", {}, ...list.map((s) => el("tr", { className: s.value === null ? "off" : "" }, el("td", {}, (s.alerting ? "▲ " : "") + sensorName(s)), el("td", {}, show(s, s.value)))))));
+    const list = [...state.sensors].sort((a, b) => (levelOf(b) || 0) - (levelOf(a) || 0) || (a.value === null) - (b.value === null) || a.label.localeCompare(b.label));
+    body.replaceChildren(el("table", {}, el("tbody", {}, ...list.map((s) => el("tr", { className: s.value === null ? "off" : "" }, el("td", {}, sensorName(s)), el("td", {}, show(s, s.value), ...(levelOf(s) ? [" ", levelTag(levelOf(s))] : [])))))));
   };
   else if (type === "motion") w.update = async () => {
     const mark = `${$("hours").value}|${body.clientWidth}|${JSON.stringify(shown)}`;
@@ -418,6 +487,7 @@ function build(key) {
     const s = sensor(id);
     if (!s) return (w.spark = w.speaker = null), body.replaceChildren(el("p", { className: "sub" }, "This sensor has not been seen. It appears here once it is connected."));
     if (type === "chart") return chartInto(w, s, history(id));
+    if (type === "gauge") return gaugeInto(w, s);
     if (s.kind === "nbSpeakerPlugSnr") return speakerInto(w, s);
     if (s.kind === "nbLinkStatusSnr" && state.network) return networkInto(w, s);
     if (!w.spark) body.replaceChildren();
@@ -474,7 +544,7 @@ function render() {
   for (const w of widgets.values()) w.update();
 }
 function applySaved() {
-  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera });
+  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera, levels: state.settings.levels });
   base = state.settings.version;
   const saved = state.settings.layout;
   layout = Object.keys(saved).length ? structuredClone(saved) : automatic();
@@ -489,7 +559,7 @@ function sizePicker(key) {
     const others = Object.keys(layout).filter((k) => k !== key);
     pick.replaceChildren(el("option", { value: "" }, text(now)),
       el("optgroup", { label: "Standard sizes" }, ...Object.entries(SIZES).map(([n, z]) => el("option", { value: z.join() }, `${n} (${z.join(" × ")})`))),
-      el("optgroup", { label: "Same size as" }, ...others.map((k) => el("option", { value: layout[k].slice(2).join() }, `${titleOf(k)}${k.startsWith("chart:") ? " graph" : ""} (${text(layout[k])})`))));
+      el("optgroup", { label: "Same size as" }, ...others.map((k) => el("option", { value: layout[k].slice(2).join() }, `${titleOf(k)}${k.startsWith("chart:") ? " graph" : k.startsWith("gauge:") ? " gauge" : ""} (${text(layout[k])})`))));
   };
   pick.addEventListener("pointerdown", fill); pick.addEventListener("focus", fill);
   pick.addEventListener("change", () => {
@@ -583,14 +653,14 @@ $("save").onclick = async () => {
   } finally { $("save").disabled = false; }
 };
 $("add").onclick = () => {
-  const real = ["camera", "status", "device", ...(hasMotion() ? ["motion"] : []), ...state.sensors.flatMap((s) => [`value:${s.id}`, ...(isNumeric(s) ? [`chart:${s.id}`] : [])])];
+  const real = ["camera", "status", "device", "alerts", ...(hasMotion() ? ["motion"] : []), ...state.sensors.flatMap((s) => [`value:${s.id}`, ...(isNumeric(s) ? [`gauge:${s.id}`, `chart:${s.id}`] : [])])];
   const button = (key, text) => el("button", { onclick: () => {
     const [type, id] = key.split(":"), bottom = Math.max(0, ...Object.values(layout).map((p) => p[1] + p[3] - 1));
-    const size = { camera: [7, 8], status: [5, 8], device: [6, 3], motion: [12, 6], chart: [6, 4], value: [3, 2] }[type] || (SAMPLES[id].states ? [3, 3] : [6, 4]);
+    const size = { camera: [7, 8], status: [5, 8], device: [6, 3], alerts: [6, 4], gauge: [3, 4], motion: [12, 6], chart: [6, 4], value: [3, 2] }[type] || (SAMPLES[id].states ? [3, 3] : [6, 4]);
     layout = settle({ ...layout, [key]: [1, bottom + 1, ...size] });
     render(); $("picker").close(); widgets.get(key).node.scrollIntoView({ block: "center" });
   } }, text);
-  const label = (k) => titleOf(k) + (k.startsWith("chart:") ? ": graph" : k.startsWith("value:") ? ": current reading" : "");
+  const label = (k) => titleOf(k) + (k.startsWith("chart:") ? ": graph" : k.startsWith("gauge:") ? ": gauge" : k.startsWith("value:") ? ": current reading" : "");
   $("picker-list").replaceChildren(...real.filter((k) => !(k in layout)).map((k) => button(k, label(k))),
     ...Object.entries(SAMPLES).filter(([t]) => !(`sample:${t}` in layout)).map(([t, d]) => button(`sample:${t}`, `${d.label} (sample; ${d.part})`)));
   $("picker").showModal();
@@ -609,6 +679,52 @@ $("settings-form").addEventListener("change", (e) => {
   if (name in shown.display) shown.display[name] = value; else shown.camera[name] = name === "refresh" ? +value : value;
   render();
 });
+
+// Rough comfort and equipment limits, in Celsius and percent.
+const SUGGESTED = { DegC: [10, 15.5, 26.5, 32], PctRH: [10, 20, 60, 70] };
+$("levels-open").onclick = () => {
+  $("levels-error").textContent = "";
+  const number = (s, v) => (v === null || v === undefined ? "" : String(+v.toFixed(isRate(s) ? 0 : 1)));
+  $("levels-numbers").replaceChildren(...state.sensors.filter((s) => isNumeric(s) && (s.value !== null || shown.levels[s.id])).map((s) => {
+    const now = limitsOf(s) || [], row = el("tr", {}, el("td", {}, `${sensorName(s)} (${unit(s)})`), ...["Critical below", "Warning below", "Warning above", "Critical above"].map((n, i) =>
+      el("td", {}, el("input", { type: "number", step: "any", value: number(s, now[i]), ariaLabel: `${s.label}: ${n}` }))));
+    row.sensor = s; return row;
+  }));
+  $("levels-states").replaceChildren(...state.sensors.filter((s) => s.states.length > 1).map((s) => {
+    const r = ruleOf(s) || {}, level = el("select", { ariaLabel: `${s.label}: level` }, ...["No alert", "warning", "critical"].map((x, i) => el("option", { value: i ? x : "", selected: r.level === i }, i ? WORDS[i] : x)));
+    const bad = r.state ?? (s.states.find((x) => !/^no\b/i.test(x) && /detected|open|down|not connected|wet|leak|smoke|error/i.test(x)) ?? s.states.find((x) => /^not\b/i.test(x)));
+    const which = el("select", { ariaLabel: `${s.label}: state` }, ...s.states.map((x) => el("option", { value: x, selected: x.split(/\s+/).join(" ") === bad?.split(/\s+/).join(" ") }, x)));
+    const row = el("tr", {}, el("td", {}, sensorName(s)), el("td", {}, level), el("td", {}, which));
+    row.sensor = s; return row;
+  }));
+  $("levels").showModal();
+};
+$("levels-cancel").onclick = () => $("levels").close();
+$("levels-suggest").onclick = () => {
+  for (const row of $("levels-numbers").rows) {
+    const s = row.sensor, inputs = [...row.querySelectorAll("input")], ideas = SUGGESTED[s.unit];
+    // Dew point shares the temperature unit but not its comfort range.
+    if (ideas && !/DewPoint/.test(s.kind) && inputs.every((i) => !i.value)) inputs.forEach((x, i) => { x.value = String(Math.round(convert(s, ideas[i]))); });
+  }
+};
+$("levels-form").onsubmit = (e) => {
+  const next = { ...shown.levels };
+  for (const row of $("levels-numbers").rows) {
+    const s = row.sensor, v = [...row.querySelectorAll("input")].map((x) => (x.value === "" ? null : +x.value)), given = v.filter((x) => x !== null);
+    const lows = v.slice(0, 2).filter((x) => x !== null), highs = v.slice(2).filter((x) => x !== null);
+    if (given.some((x, i) => i && x < given[i - 1]) || (lows.length && highs.length && Math.max(...lows) >= Math.min(...highs))) {
+      e.preventDefault(); $("levels-error").textContent = `${s.label}: the limits must go from lowest to highest.`; return;
+    }
+    const was = (limitsOf(s) || [null, null, null, null]).map((x) => (x === null ? null : +x.toFixed(isRate(s) ? 0 : 1)));
+    if (String(was) === String(v)) continue; // keep hand-written units and digits
+    if (given.length) next[s.id] = v.map((x) => (x === null ? "-" : `${x}${isTemp(s) ? shown.display.temperature : ""}`)).join(" "); else delete next[s.id];
+  }
+  for (const row of $("levels-states").rows) {
+    const [level, which] = row.querySelectorAll("select");
+    if (level.value) next[row.sensor.id] = `${level.value} ${which.value.split(/\s+/).join(" ")}`; else delete next[row.sensor.id];
+  }
+  shown.levels = next; render();
+};
 
 // ---- Closer look ----
 let detail = null;

@@ -10,6 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from .alerts import Alerter
 from .client import ApplianceError, AuthError, Camera, Client, Reading, Sound
 from .snmp import NetworkMonitor
 from .store import Store
@@ -36,6 +37,7 @@ class Collector:
         snapshot_days: int = 30,
         snapshot_max: int = 1000,
         network: NetworkMonitor | None = None,
+        alerter: Alerter | None = None,
         now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
     ) -> None:
         self._client, self._store, self._dir = client, store, snapshot_dir
@@ -45,7 +47,7 @@ class Collector:
         self._stop = threading.Event()
         self._offset: int | None = None
         self._pruned = 0
-        self.network = network
+        self.network, self._alerter = network, alerter
         self.cameras: list[Camera] = []
         self.product: dict[str, str] = {}
         self.sounds: list[Sound] = []
@@ -162,6 +164,18 @@ class Collector:
             (self._dir / name).unlink(missing_ok=True)
         self._pruned = now
 
+    def _fresh(self, sensor: dict[str, Any]) -> bool:
+        if sensor["id"].startswith("snmp."):
+            return bool(self.network and self.network.status["ok"])
+        return self.error is None and self._now() - sensor["seen_ms"] < 60_000
+
+    def check_alerts(self) -> None:
+        if self._alerter:
+            try:
+                self._alerter.tick(self._now(), self._fresh)
+            except Exception:
+                log.exception("checking warning levels failed")
+
     def run(self) -> None:
         delay = float(self._poll_seconds)
         while not self._stop.is_set():
@@ -178,7 +192,12 @@ class Collector:
             except Exception:
                 self.error, delay = "internal error; see the service log", 60.0
                 log.exception("poll failed")
+            self.check_alerts()
             self._stop.wait(delay)
+
+    @property
+    def stopping(self) -> threading.Event:
+        return self._stop
 
     def stop(self) -> None:
         self._stop.set()

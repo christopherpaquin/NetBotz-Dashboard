@@ -7,7 +7,7 @@
 A modern web dashboard that gives APC NetBotz appliances a second life, without
 the old Java client.
 
-![The dashboard, showing readings, graphs, speaker, and network widgets](docs/dashboard.png)
+![The dashboard, showing readings, graphs, gauges, speaker, and network widgets](docs/dashboard.png)
 
 - [Overview](#-overview)
 - [Requirements](#-requirements)
@@ -15,6 +15,7 @@ the old Java client.
 - [Installation](#-installation)
 - [Usage](#-usage)
 - [Configuration](#-configuration)
+- [Alerts](#-alerts)
 - [Sensors](#-sensors)
 - [Other models](#-other-models)
 - [Troubleshooting](#-troubleshooting)
@@ -36,6 +37,7 @@ the old Java client.
 | Celsius/Fahrenheit, clock, date, and time zone | ✅ |
 | Ten themes, including high contrast | ✅ |
 | Network speed and traffic, using SNMP | ✅ Optional |
+| Warning levels, gauges, and Slack alerts | ✅ |
 | Play a test sound on the appliance's speaker | ✅ |
 | Changing appliance settings | ❌ By design |
 
@@ -108,6 +110,31 @@ Both files explain their own settings. Each save from the web page first copies
 
 ---
 
+## 🔔 Alerts
+
+Press **Edit**, then **Warning levels**, to say when a sensor is a problem. Add
+gauges and the **Alerts** list with **Add widget**.
+
+For Slack messages, create an
+[incoming webhook](https://api.slack.com/messaging/webhooks), put it in `.env` as
+`SLACK_WEBHOOK_URL`, run `./install.sh`, then press **Send test** in the Alerts
+widget.
+
+| You get a message when | After |
+| --- | --- |
+| A number passes a limit, gets worse, or recovers | 1 minute past the limit |
+| A door, leak, or similar sensor enters or leaves its bad state | The next poll |
+| The NetBotz stops answering, and when it is back | 5 minutes without data |
+
+- ⚠️ This is a convenience, not a safety system. It cannot warn you when the
+  computer it runs on, your network, or Slack is down.
+- A sensor that loses its reading keeps its last level.
+- A state that comes and goes between two polls can be missed.
+- Unsent messages are retried for a day. In rare cases one arrives twice, with
+  the same alert number.
+
+---
+
 ## 🌡️ Sensors
 
 Every sensor the appliance reports appears by itself. Under **Edit**, **Add
@@ -152,6 +179,8 @@ settings.
 - Do not expose this to the internet. It shows a camera.
 - It never changes the appliance's settings. Its only effect there is the test
   sound; set `SPEAKER_TEST=false` to turn that off.
+- The Slack webhook stays in `.env`. Messages hold sensor names and values, never
+  pictures or addresses.
 - SNMP v1 and v2c send the community name unencrypted. Use a read-only one that
   is not also a password.
 - Everyone with the dashboard login can change the shared layout.
