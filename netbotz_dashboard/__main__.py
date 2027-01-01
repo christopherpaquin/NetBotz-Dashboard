@@ -68,7 +68,13 @@ def main() -> int:
             chosen = settings.current()["display"]["title"]
             return chosen if chosen != "auto" else collector.product.get("model") or "NetBotz"
 
-        sender = Sender(store, Slack(config.slack_webhook), title, now_ms)
+        sender = Sender(
+            store,
+            Slack(config.slack_webhook),
+            title,
+            now_ms,
+            lambda: settings.current()["messages"],
+        )
     try:
         app = App(config, client, store, collector, settings, sender)
         server = Server(app, tls_context(config))

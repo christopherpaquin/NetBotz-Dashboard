@@ -162,15 +162,47 @@ function alertsInto(w) {
   const a = state.alerts, active = [...Object.entries(a.levels), ...state.sensors.filter(ownAlarm).map((s) => [s.id, 2])];
   const head = active.length ? active.map(([k, n]) => el("p", {}, levelTag(n), ` ${k === "appliance" ? "NetBotz is not answering" : sensor(k) ? `${sensorName(sensor(k))}: ${show(sensor(k), sensor(k).value)}${ownAlarm(sensor(k)) ? " (the NetBotz’s own alarm, not sent to Slack)" : ""}` : k}`))
     : [Object.keys(shown.levels).length ? el("p", {}, levelTag(0), " Nothing needs attention") : el("p", { className: "sub" }, "No warning levels are set. Press Edit, then Warning levels.")];
-  const sent = (r) => (r.sent === 1 ? "Sent to Slack" : r.sent === 0 ? "Waiting to send" : r.error ? `Not sent: ${r.error}` : "");
-  const test = el("button", {}, "Send test"), note = el("span", { className: "sub" }, w.note || (!a.slack ? "Slack is not set up" : a.error ? `Slack problem: ${a.error}` : "Slack is set up"));
-  test.hidden = !a.slack; test.disabled = Date.now() < (w.until || 0);
+  const sent = (r) => (r.sent === 1 ? "Sent to Slack" : r.sent === 0 ? "Waiting to send" : r.error === "turned off" ? "Turned off" : r.error ? `Not sent: ${r.error}` : "");
+  const test = el("button", {}, "Send test"), note = el("span", { className: "sub" }, w.note || (!a.slack ? "Slack is not set up" : a.error ? `Slack problem: ${a.error}` : state.settings.messages.all === "off" ? "Slack messages are off" : "Slack is set up"));
+  const choose = el("button", { onclick: openMessages }, "Choose alerts");
+  choose.hidden = test.hidden = !a.slack; choose.disabled = editing; test.disabled = Date.now() < (w.until || 0);
   test.onclick = async () => {
     test.disabled = true; w.until = Date.now() + 10500; w.note = "Sending…"; note.textContent = w.note;
     try { await call("api/alert-test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); w.note = "Test sent. Check Slack."; } catch (e) { w.note = `Not sent: ${e.message}`; }
     note.textContent = w.note; setTimeout(() => { w.note = ""; w.update(); }, 10500);
   };
-  w.body.replaceChildren(...head, el("div", { className: "row" }, note, test), el("table", {}, el("tbody", {}, ...a.recent.map((r) => el("tr", {}, el("td", {}, when(r.ms)), el("td", {}, levelTag(r.level)), el("td", {}, `${r.label} ${r.text}`), el("td", { className: "sub" }, sent(r)))))));
+  w.body.replaceChildren(...head, el("div", { className: "row" }, note, choose, test), el("table", {}, el("tbody", {}, ...a.recent.map((r) => el("tr", {}, el("td", {}, when(r.ms)), el("td", {}, levelTag(r.level)), el("td", {}, `${r.label} ${r.text}`), el("td", { className: "sub" }, sent(r)))))));
+}
+
+function openMessages() {
+  if (editing) return; // saving here would mix with the unsaved layout
+  $("messages-note").textContent = "";
+  drawMessages(); $("messages").showModal();
+}
+function drawMessages() {
+  const now = state.settings.messages, off = now.all === "off";
+  const rows = [["all", "Send alerts to Slack", ""], ["appliance", "The NetBotz stops answering", ""],
+    ...state.sensors.filter((s) => state.settings.levels[s.id]).map((s) => [s.id, sensorName(s), show(s, s.value)])];
+  $("messages-list").replaceChildren(...rows.map(([key, text, value]) => {
+    const box = el("input", { type: "checkbox", checked: now[key] !== "off", disabled: off && key !== "all" });
+    box.onchange = () => saveMessage(key, box.checked);
+    return el("label", {}, box, text, el("span", { className: "sub" }, value));
+  }));
+  if (rows.length === 2) $("messages-list").append(el("p", { className: "sub" }, "Sensors appear here once they have warning levels."));
+}
+async function saveMessage(key, on) {
+  const note = $("messages-note"), messages = { ...state.settings.messages, [key]: on ? "on" : "off" };
+  if (on && key !== "all" && key !== "appliance") delete messages[key];
+  note.textContent = "Saving…";
+  for (const box of $("messages-list").querySelectorAll("input")) box.disabled = true;
+  try {
+    state.settings = await call("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: state.settings.version, settings: { messages } }) });
+    applySaved(); render(); note.textContent = "Saved";
+  } catch (e) {
+    if (e.code === 409) { try { state = await call("api/status"); applySaved(); render(); } catch { /* the next refresh will */ } }
+    note.textContent = e.code === 409 ? "Not saved: someone else changed the settings. Now showing theirs; please try again." : `Not saved: ${e.message}`;
+  }
+  drawMessages();
 }
 
 // ---- Camera ----
@@ -544,7 +576,7 @@ function render() {
   for (const w of widgets.values()) w.update();
 }
 function applySaved() {
-  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera, levels: state.settings.levels });
+  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera, levels: state.settings.levels, messages: state.settings.messages });
   base = state.settings.version;
   const saved = state.settings.layout;
   layout = Object.keys(saved).length ? structuredClone(saved) : automatic();

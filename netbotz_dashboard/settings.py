@@ -40,7 +40,7 @@ WIDGET_RE = re.compile(
     r"(camera|status|motion|device|alerts|(value|chart|gauge|sample):[A-Za-z0-9_.\-]{1,128})"
 )
 SENSOR_RE = re.compile(r"[A-Za-z0-9_.\-]{1,128}")
-SECTIONS = ("display", "camera", "levels", "layout")
+SECTIONS = ("display", "camera", "levels", "messages", "layout")
 COLUMNS, MAX_ROW, MAX_HEIGHT, MAX_WIDGETS = 12, 500, 40, 200
 BACKUPS = 10
 
@@ -65,6 +65,7 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
         "display": {},
         "camera": {},
         "levels": {},
+        "messages": {"all": "on", "appliance": "on"},
         "layout": {},
     }
     for section, extra in known.items():
@@ -106,6 +107,13 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
         except ValueError as exc:
             raise SettingsError(f"[levels] {sensor} {exc}") from exc
         clean["levels"][sensor] = text
+
+    if len(sections["messages"]) > MAX_WIDGETS:
+        raise SettingsError("too many message settings")
+    for name, value in sections["messages"].items():
+        if not SENSOR_RE.fullmatch(str(name)) or value not in ("on", "off"):
+            raise SettingsError(f"[messages] {str(name)[:60]} must be on or off")
+        clean["messages"][name] = value
 
     if len(sections["layout"]) > MAX_WIDGETS:
         raise SettingsError("too many widgets")

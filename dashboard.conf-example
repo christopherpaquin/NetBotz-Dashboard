@@ -36,6 +36,14 @@ refresh = 1
 #   nbAlinkEnc_0_6_HUMI = 10 20 60 70
 #   nbAlinkEnc_0_92_RPLK = critical Leak Detected
 
+[messages]
+# Which alerts go to Slack: on or off. Alerts that are off still show on the
+# dashboard. "all" turns everything off at once; "appliance" is the one for a
+# NetBotz that stopped answering. Sensors are on unless listed here:
+#   nbAlinkEnc_0_6_HUMI = off
+all = on
+appliance = on
+
 [layout]
 # widget = column row width height
 # The page is 12 columns wide. Delete a line to hide that widget. With no

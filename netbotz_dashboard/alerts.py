@@ -102,6 +102,11 @@ def show(value: float | None, unit: str, states: list[str], fahrenheit: bool) ->
     return f"{value:.1f}%" if unit == "PctRH" else f"{value:.1f} {unit}".strip()
 
 
+def wanted(messages: dict[str, str], sensor: str) -> bool:
+    """Whether this sensor's alerts are to be sent."""
+    return "off" not in (messages["all"], messages.get(sensor))
+
+
 class Alerter:
     def __init__(self, store: Any, settings: Any, started_ms: int, deliver: bool) -> None:
         self._store, self._settings = store, settings
@@ -161,7 +166,14 @@ class Alerter:
         # After a broken hand edit the limits are unknown, not removed.
         gone = [] if settings["error"] else [k for k in active if k != APPLIANCE and k not in rules]
         if changes or gone:
-            self._store.record_alerts(now, changes, gone, PENDING if self._deliver else NOT_SENT)
+            chosen = settings["messages"]
+            rows = []
+            for sensor_id, label, level, text in changes:
+                on = wanted(chosen, sensor_id)
+                sent = PENDING if self._deliver and on else NOT_SENT
+                reason = None if on or not self._deliver else "turned off"
+                rows.append((sensor_id, label, level, text, sent, reason))
+            self._store.record_alerts(now, rows, gone)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -219,9 +231,15 @@ class Sender:
     """Delivers queued messages, oldest first."""
 
     def __init__(
-        self, store: Any, slack: Slack, title: Callable[[], str], now_ms: Callable[[], int]
+        self,
+        store: Any,
+        slack: Slack,
+        title: Callable[[], str],
+        now_ms: Callable[[], int],
+        messages: Callable[[], dict[str, str]],
     ) -> None:
         self._store, self._slack, self._title, self._now = store, slack, title, now_ms
+        self._messages = messages
         self.error: str | None = None
 
     def send_waiting(self) -> bool:
@@ -229,6 +247,9 @@ class Sender:
         for row in self._store.waiting_alerts():
             if self._now() - row["ms"] > EXPIRES_MS:
                 self._store.close_alert(row["id"], NOT_SENT, "too old to send")
+                continue
+            if not wanted(self._messages(), row["sensor"]):
+                self._store.close_alert(row["id"], NOT_SENT, "turned off")
                 continue
             try:
                 self._slack.post(message(self._title(), row))

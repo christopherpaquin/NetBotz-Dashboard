@@ -198,9 +198,15 @@ class FakeSlack:
         self.sent.append(text)
 
 
+def make_sender(rig, slack):
+    return Sender(
+        rig.store, slack, lambda: "T", lambda: rig.now, lambda: rig.settings.current()["messages"]
+    )
+
+
 def test_delivery_retries_gives_up_and_expires(rig):
     slack = FakeSlack()
-    sender = Sender(rig.store, slack, lambda: "T", lambda: rig.now)
+    sender = make_sender(rig, slack)
     rig.step(50, leak=1)
     slack.fail = DeliveryError("could not reach Slack", permanent=False)
     assert sender.send_waiting() is False and sender.error
@@ -296,3 +302,56 @@ def test_restored_limit_starts_a_new_hold(rig):
     rig.conf.write_text(original)
     rig.step(65)
     assert rig.log() == []
+
+
+def test_messages_can_be_turned_off_but_are_still_logged(rig):
+    levels = rig.conf.read_text()
+    for off, expected in (("leak = off", 0), ("all = off", 0), ("t = off", 1), ("leak = on", 1)):
+        rig.conf.write_text(f"{levels}[messages]\n{off}\n")
+        before = len(rig.store.waiting_alerts())
+        rig.step(50, leak=1)
+        latest = rig.store.recent_alerts()[0]
+        assert (latest["sensor"], latest["level"]) == ("leak", 2)
+        assert len(rig.store.waiting_alerts()) - before == expected
+        assert latest["error"] == (None if expected else "turned off")
+        rig.step(50, leak=0)
+
+
+def test_appliance_message_can_be_turned_off(rig):
+    rig.conf.write_text("[messages]\nappliance = off\n")
+    rig.step(50)
+    for _ in range(12):
+        rig.step(seconds=30, poll=False)
+    assert rig.log() == [("appliance", 2)] and not rig.store.waiting_alerts()
+
+
+@pytest.mark.parametrize("bad", [{"all": "maybe"}, {"all": True}, {"a b": "off"}])
+def test_bad_message_settings(bad):
+    with pytest.raises(SettingsError):
+        validate({"messages": bad})
+
+
+def test_saving_only_messages_keeps_everything_else(rig):
+    now = rig.settings.current()
+    rig.settings.save({"messages": {"all": "on", "appliance": "on", "t": "off"}}, now["version"])
+    after = rig.settings.current()
+    assert after["levels"] == now["levels"] and after["messages"]["t"] == "off"
+    rig.settings.save({"messages": {"all": "on", "appliance": "on"}}, after["version"])
+    assert "t" not in rig.settings.current()["messages"]
+
+
+@pytest.mark.parametrize("off,left", [("leak", 1), ("appliance", 1), ("all", 0), ("t", 2)])
+def test_turning_off_also_stops_waiting_messages(rig, off, left):
+    levels = rig.conf.read_text()
+    slack = FakeSlack()
+    sender = make_sender(rig, slack)
+    slack.fail = DeliveryError("could not reach Slack", permanent=False)
+    rig.step(50, leak=1)
+    for _ in range(12):
+        rig.step(seconds=30, poll=False)
+    sender.send_waiting()
+    assert len(rig.store.waiting_alerts()) == 2
+    rig.conf.write_text(f"{levels}[messages]\n{off} = off\n")
+    slack.fail = None
+    assert sender.send_waiting() and len(slack.sent) == left
+    assert len(rig.log()) == 2 and not rig.store.waiting_alerts()

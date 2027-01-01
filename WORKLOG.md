@@ -23,3 +23,9 @@
 **Decision:** One message per level change, with a one-minute hold and a return margin; no reminders. Slack errors shown to users are fixed texts, never the original error.
 **Why:** A reading wobbling at a limit must not flood the channel. Network errors can contain the webhook address, which is a secret.
 **Progress:** done
+
+## 2027-01-01 13:42
+**Task:** Turn Slack messages on or off per alert.
+**Decision:** A [messages] section separate from [levels]. Alerts that are off are still evaluated, shown, and logged.
+**Why:** Silencing a sensor should not mean deleting its limits and setting them again later.
+**Progress:** done

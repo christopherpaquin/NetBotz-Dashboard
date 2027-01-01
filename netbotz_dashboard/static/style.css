@@ -103,3 +103,5 @@ dialog img { width:100%; margin-top:10px; } dialog form { float:right; } dialog:
 .limit { stroke-width:1.5; stroke-dasharray:5 4; } .limit.l1 { stroke:var(--warn); } .limit.l2 { stroke:var(--critical); }
 #levels form, #settings form { float:none; } #levels { width:min(96vw,860px); } #levels input { width:6.5em; } .scrollx { overflow-x:auto; margin:10px 0; } #levels-error { color:var(--ink); font-weight:600; min-height:1.4em; }
 @media (max-width:820px) { .gauge { height:210px; } }
+#messages-list { display:grid; margin:10px 0; } #messages-list label { display:flex; gap:10px; align-items:center; padding:9px 0; border-top:1px solid var(--grid); }
+#messages-list label:first-child { font-weight:600; } #messages-list input { width:20px; height:20px; accent-color:var(--series); } #messages-list .sub { margin-left:auto; } #messages-note { min-height:1.4em; }

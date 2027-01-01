@@ -191,12 +191,15 @@ class Store:
             return dict(self._db.execute("SELECT sensor, level FROM alert_level").fetchall())
 
     def record_alerts(
-        self, now_ms: int, changes: list[tuple[str, str, int, str]], gone: list[str], sent: int
+        self,
+        now_ms: int,
+        changes: list[tuple[str, str, int, str, int, str | None]],
+        gone: list[str],
     ) -> None:
         """Save new levels and queue their messages together. `gone` sensors
         have no limits any more, so they are cleared without a message."""
         with self._lock, self._db:
-            for sensor, label, level, text in changes:
+            for sensor, label, level, text, sent, error in changes:
                 if level:
                     self._db.execute(
                         "INSERT OR REPLACE INTO alert_level VALUES (?,?)", (sensor, level)
@@ -204,8 +207,9 @@ class Store:
                 else:
                     self._db.execute("DELETE FROM alert_level WHERE sensor=?", (sensor,))
                 self._db.execute(
-                    "INSERT INTO alert (ms, sensor, label, level, text, sent) VALUES (?,?,?,?,?,?)",
-                    (now_ms, sensor, label, level, text, sent),
+                    "INSERT INTO alert (ms, sensor, label, level, text, sent, error)"
+                    " VALUES (?,?,?,?,?,?,?)",
+                    (now_ms, sensor, label, level, text, sent, error),
                 )
             self._db.executemany("DELETE FROM alert_level WHERE sensor=?", [(g,) for g in gone])
 

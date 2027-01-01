@@ -118,7 +118,8 @@ gauges and the **Alerts** list with **Add widget**.
 For Slack messages, create an
 [incoming webhook](https://api.slack.com/messaging/webhooks), put it in `.env` as
 `SLACK_WEBHOOK_URL`, run `./install.sh`, then press **Send test** in the Alerts
-widget.
+widget. **Choose alerts** in the same widget turns messages on or off, all at once
+or for each sensor.
 
 | You get a message when | After |
 | --- | --- |
