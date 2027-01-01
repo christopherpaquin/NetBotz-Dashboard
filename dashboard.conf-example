@@ -6,7 +6,8 @@
 # backup named dashboard.conf.bak-DATE-TIME.
 
 [display]
-title = NetBotz
+# "auto" shows the model number
+title = auto
 # C or F
 temperature = C
 # 12h or 24h
@@ -15,7 +16,7 @@ time_format = 24h
 date_format = ymd
 # A name such as America/New_York, or "browser" to use each viewer's own
 time_zone = browser
-# auto, light, dark, midnight, slate, terminal, amber, paper or contrast
+# auto, light, dark, midnight, slate, terminal, amber, paper, contrast or panels
 theme = auto
 
 [camera]
@@ -30,5 +31,5 @@ refresh = 1
 # widget = column row width height
 # The page is 12 columns wide. Delete a line to hide that widget. With no
 # lines at all, the dashboard picks a layout that shows everything.
-# Widgets: camera, status, motion, value:SENSOR, chart:SENSOR, and sample:TYPE
+# Widgets: camera, status, motion, device, value:SENSOR, chart:SENSOR, and sample:TYPE
 # (a preview with made-up data for a sensor you do not have)

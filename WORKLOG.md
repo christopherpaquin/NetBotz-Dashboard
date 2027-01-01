@@ -11,3 +11,9 @@
 **Decision:** Motion events without a picture appear only on the timeline and in the closer-look list, not as cards. Trend lines never zoom in past 2 units.
 **Why:** Empty cards crowded out the pictures. Without a minimum scale, sensor noise would look like a dramatic change.
 **Progress:** done
+
+## 2027-01-01 12:57
+**Task:** Network data, speaker test, and size tools.
+**Decision:** Wrote a small SNMP GET client instead of depending on net-snmp. The speaker test may run only alert actions whose class plays audio. Pages reload themselves when the server's files change.
+**Why:** No dependencies is a goal. The same test request can also send e-mail and SMS. A page left open ran old code against new settings and showed the wrong title.
+**Progress:** done

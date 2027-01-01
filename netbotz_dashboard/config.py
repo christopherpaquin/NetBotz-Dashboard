@@ -26,6 +26,10 @@ class Config:
     cert_file: Path
     key_file: Path
     data_dir: Path
+    snmp_community: str
+    snmp_version: int
+    snmp_port: int
+    speaker_test: bool
     poll_seconds: int
     settings_file: Path
     sample_days: int
@@ -86,6 +90,10 @@ def load(path: Path) -> Config:
         dash_password=need("DASHBOARD_PASSWORD"),
         cert_file=Path(need("DASHBOARD_CERT")).expanduser(),
         key_file=Path(need("DASHBOARD_KEY")).expanduser(),
+        snmp_community=env.get("SNMP_COMMUNITY", ""),
+        snmp_version=number("SNMP_VERSION", 1, 1, 2),
+        snmp_port=number("SNMP_PORT", 161, 1, 65535),
+        speaker_test=flag("SPEAKER_TEST", True),
         data_dir=Path(need("DATA_DIR")).expanduser(),
         poll_seconds=number("POLL_SECONDS", 5, 2, 300),
         settings_file=path.with_name("dashboard.conf"),

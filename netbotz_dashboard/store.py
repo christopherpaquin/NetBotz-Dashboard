@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS sample (
 CREATE TABLE IF NOT EXISTS snapshot (
   sensor TEXT NOT NULL, event_ms INTEGER NOT NULL, taken_ms INTEGER,
   file TEXT, error TEXT, PRIMARY KEY (sensor, event_ms)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS sound_test (ms INTEGER PRIMARY KEY, label TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -43,7 +44,13 @@ class Store:
         return int(row[0]) if row else None
 
     def record(
-        self, sensors: list[Sensor], alerting: set[str], offset_ms: int, now_ms: int
+        self,
+        sensors: list[Sensor],
+        alerting: set[str],
+        offset_ms: int,
+        now_ms: int,
+        *,
+        polled: bool = True,
     ) -> list[tuple[str, int]]:
         """Store new samples and the poll time atomically.
 
@@ -52,6 +59,9 @@ class Store:
         real time stays put while device time does not. It records a sample only
         when a value changes, so the same value at nearly the same time is a
         re-read, not a new sample.
+
+        `polled` is false for data that does not come from the sensor history,
+        so that it does not affect where the next poll resumes.
 
         Returns the motion starts that are new, as (sensor id, real ms).
         """
@@ -80,7 +90,10 @@ class Store:
                     if s.is_motion and value == 1 and not (last and last[1] == 1):
                         started.append((s.id, ms))
                     last = (ms, value)
-            self._db.execute("INSERT OR REPLACE INTO state VALUES ('last_poll', ?)", (str(now_ms),))
+            if polled:
+                self._db.execute(
+                    "INSERT OR REPLACE INTO state VALUES ('last_poll', ?)", (str(now_ms),)
+                )
         return started
 
     def sensors(self) -> list[dict[str, Any]]:
@@ -164,6 +177,17 @@ class Store:
                 " LEFT JOIN snapshot p ON p.sensor=m.sensor AND p.event_ms=m.ms"
                 " WHERE m.value=1 AND m.ms BETWEEN ? AND ? ORDER BY m.ms DESC LIMIT ?",
                 (start_ms, end_ms, limit),
+            ).fetchall()
+        return [dict(r) for r in rows]
+
+    def add_sound_test(self, ms: int, label: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO sound_test VALUES (?,?)", (ms, label))
+
+    def sound_tests(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT ms, label FROM sound_test ORDER BY ms DESC LIMIT ?", (limit,)
             ).fetchall()
         return [dict(r) for r in rows]
 

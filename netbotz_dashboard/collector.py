@@ -10,7 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .client import ApplianceError, AuthError, Camera, Client, Reading
+from .client import ApplianceError, AuthError, Camera, Client, Reading, Sound
+from .snmp import NetworkMonitor
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -19,6 +20,8 @@ OVERLAP_MS = 60_000
 CLOCK_STEP_MS = 2_000
 SNAPSHOT_MAX_AGE_MS = 30_000
 SNAPSHOT_RES = "640x480"
+NETWORK_SECONDS = 3
+SOUND_COOLDOWN_MS = 10_000
 
 
 class Collector:
@@ -32,6 +35,7 @@ class Collector:
         sample_days: int = 365,
         snapshot_days: int = 30,
         snapshot_max: int = 1000,
+        network: NetworkMonitor | None = None,
         now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
     ) -> None:
         self._client, self._store, self._dir = client, store, snapshot_dir
@@ -41,7 +45,13 @@ class Collector:
         self._stop = threading.Event()
         self._offset: int | None = None
         self._pruned = 0
+        self.network = network
         self.cameras: list[Camera] = []
+        self.product: dict[str, str] = {}
+        self.sounds: list[Sound] = []
+        self._details_read = 0
+        self._sound_lock = threading.Lock()
+        self._sound_played = 0
         self.error: str | None = "starting"
         self.last_ok: int | None = None
 
@@ -76,15 +86,55 @@ class Collector:
             self._offset = offset
             reading, offset, now = self._read(since)
         self._offset = offset
+        if not self.cameras:
+            # Before recording: a motion start is reported as new only once.
+            self.cameras = self._client.cameras()
         started = self._store.record(reading.sensors, reading.alerting, offset, now)
         enclosure = {s.id: s.enclosure for s in reading.sensors}
-        if not self.cameras:
-            self.cameras = self._client.cameras()
         for sensor, event_ms in started:
             if self._now() - event_ms <= SNAPSHOT_MAX_AGE_MS:
                 self._snapshot(sensor, enclosure.get(sensor, ""), event_ms)
         if now - self._pruned > 3_600_000:
             self._prune(now)
+        if now - self._details_read > 300_000:
+            self._read_details(now)
+
+    def _read_details(self, now: int) -> None:
+        """Model and sounds are optional, so failing to read them must not stop
+        anything else. Tried again with the next refresh."""
+        self._details_read = now
+        try:
+            self.product = self._client.product()
+            self.sounds = self._client.sounds()
+        except ApplianceError as exc:
+            log.warning("could not read model and sounds: %s", exc)
+
+    def play(self, sound: str) -> None:
+        """Play a test sound, at most one every few seconds for all users."""
+        if not self._sound_lock.acquire(blocking=False):
+            raise ValueError("a test is already starting")
+        try:
+            label = next((s.label for s in self.sounds if s.id == sound), None)
+            if label is None:
+                raise ValueError("no such sound")
+            if self._now() - self._sound_played < SOUND_COOLDOWN_MS:
+                raise ValueError("wait a few seconds between tests")
+            self._client.play(sound)
+            self._sound_played = self._now()
+            self._store.add_sound_test(self._sound_played, label)
+        finally:
+            self._sound_lock.release()
+
+    def run_network(self) -> None:
+        """Runs in its own thread, so slow SNMP never delays the sensors."""
+        while self.network and not self._stop.is_set():
+            try:
+                now = self._now()
+                if sensors := self.network.poll(now):
+                    self._store.record(sensors, set(), 0, now, polled=False)
+            except Exception:
+                log.exception("network poll failed")
+            self._stop.wait(NETWORK_SECONDS)
 
     def _snapshot(self, sensor: str, enclosure: str, event_ms: int) -> None:
         """Best effort: the picture is from when motion was noticed, which can

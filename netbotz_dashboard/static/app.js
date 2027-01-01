@@ -64,6 +64,19 @@ const axisTime = (ms, span) => { const p = parts(ms); return span > 2 * DAY ? da
 // ---- Sensors ----
 const isNumeric = (s) => !s.states.length;
 const isTemp = (s) => /degc|celsius/i.test(s.unit);
+const isRate = (s) => s.unit === "bit/s";
+function rate(v) {
+  const [size, name] = v >= 1e9 ? [1e9, "Gb/s"] : v >= 1e6 ? [1e6, "Mb/s"] : v >= 1e3 ? [1e3, "kb/s"] : [1, "b/s"];
+  return `${+(v / size).toFixed(v / size < 10 && size > 1 ? 1 : 0)} ${name}`;
+}
+function bytes(v) {
+  const i = Math.min(3, Math.floor(Math.log10(Math.max(1, v)) / 3));
+  return `${(v / 1000 ** i).toFixed(i ? 1 : 0)} ${["B", "kB", "MB", "GB"][i]}`;
+}
+function ago(ms) {
+  const m = Math.floor((state.now - ms) / 60e3), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d ? `${d} d ${h % 24} h` : h ? `${h} h ${m % 60} min` : `${Math.max(0, m)} min`;
+}
 function unit(s) {
   if (isTemp(s)) return "°" + shown.display.temperature;
   if (/pct|percent/i.test(s.unit)) return "%";
@@ -73,6 +86,7 @@ const convert = (s, v) => (v !== null && isTemp(s) && shown.display.temperature 
 function show(s, v) {
   if (v === null || v === undefined) return "No reading";
   if (!isNumeric(s)) return s.states[v] ?? String(v);
+  if (isRate(s)) return rate(v);
   const u = unit(s);
   return `${convert(s, v).toFixed(1)}${/^[°%]/.test(u) ? u : " " + u}`;
 }
@@ -143,7 +157,7 @@ function cameraWidget(w) {
 }
 
 // ---- Charts ----
-const L = 46, R = 12, T = 10, B = 24;
+const L = 58, R = 12, T = 10, B = 24;
 function timeAxis(node, start, end, x, y, width) {
   node.append(svg("line", { class: "axis", x1: L, x2: width - R, y1: y, y2: y }));
   const n = width < 420 ? 2 : 4;
@@ -163,7 +177,7 @@ function lineChart(s, { start, end, points }, W, H, onZoom) {
   const x = (t) => L + (t - start) / (end - start) * (W - L - R), y = (v) => T + (hi - v) / (hi - lo) * (H - T - B);
   const at = (e) => { const r = g.getBoundingClientRect(); return Math.min(end, Math.max(start, start + ((e.clientX - r.left) / r.width * W - L) / (W - L - R) * (end - start))); };
   const g = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": `${s.label} over time, in ${unit(s)}` });
-  for (let v = lo; v <= hi + step / 2; v += step) g.append(svg("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }), svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, String(+v.toFixed(2))));
+  for (let v = lo; v <= hi + step / 2; v += step) g.append(svg("line", { class: "grid", x1: L, x2: W - R, y1: y(v), y2: y(v) }), svg("text", { x: L - 6, y: y(v) + 4, "text-anchor": "end" }, isRate(s) ? rate(v) : String(+v.toFixed(2))));
   timeAxis(g, start, end, x, H - B, W);
   // The appliance records changes only, so a value holds until the next one.
   let d = "", prev = null;
@@ -186,7 +200,7 @@ function lineChart(s, { start, end, points }, W, H, onZoom) {
     dot.setAttribute("visibility", p[1] === null ? "hidden" : "visible");
     if (p[1] !== null) { dot.setAttribute("cx", x(t)); dot.setAttribute("cy", y(p[1])); }
     tip.hidden = false;
-    tip.textContent = `${p[1] === null ? "No reading" : p[1].toFixed(1) + " " + unit(s)} · ${when(t)}`;
+    tip.textContent = `${p[1] === null ? "No reading" : isRate(s) ? rate(p[1]) : p[1].toFixed(1) + " " + unit(s)} · ${when(t)}`;
     const r = g.getBoundingClientRect();
     tip.style.left = `${Math.max(0, Math.min(e.clientX - r.left + 10, r.width - tip.offsetWidth))}px`;
   });
@@ -243,6 +257,7 @@ function titleOf(key) {
   const [type, id] = key.split(":");
   if (type === "camera") return "Camera";
   if (type === "status") return "All sensors";
+  if (type === "device") return "Device";
   if (type === "motion") return "Motion";
   if (type === "sample") return SAMPLES[id]?.label || id;
   const s = sensor(id);
@@ -277,11 +292,11 @@ function sparkline({ start, end, points }) {
   g.append(svg("path", { class: "area", d: area }), svg("path", { class: "line", d: line }));
   return g;
 }
-async function trendInto(w, id) {
+async function trendInto(w, load) {
   const mark = $("hours").value;
   if (w.busy || (w.mark === mark && Date.now() - w.drawn < 60000)) return;
   w.busy = true;
-  try { w.spark.replaceChildren(sparkline(await history(id)(...range()))); w.mark = mark; w.drawn = Date.now(); }
+  try { w.spark.replaceChildren(await load(...range())); w.mark = mark; w.drawn = Date.now(); }
   catch (e) { console.warn("trend line", e.message); }
   finally { w.busy = false; }
 }
@@ -298,13 +313,83 @@ async function chartInto(w, s, load) {
   finally { w.busy = false; }
 }
 const history = (id) => (a, b) => call(`api/history?sensor=${encodeURIComponent(id)}&start=${a}&end=${b}`);
+const SPEAKER = [["path", { class: "cone", d: "M4 18h8l12-9v30l-12-9H4z" }], ["path", { class: "wave", d: "M30 18q5 6 0 12" }], ["path", { class: "wave", d: "M36 12q10 12 0 24" }]];
+function speakerInto(w, s) {
+  if (!w.speaker) {
+    const icon = svg("svg", { viewBox: "0 0 48 48", "aria-hidden": "true" });
+    icon.append(...SPEAKER.map(([tag, a]) => svg(tag, a)));
+    const pick = el("select", { ariaLabel: "Test sound" }), play = el("button", {}, "Play test");
+    const big = el("div", { className: "big" }), sub = el("div", { className: "sub" });
+    const box = el("div", { className: "speaker" }, icon, el("div", { className: "words" }, big, sub), el("div", { className: "controls" }, pick, play));
+    w.speaker = { box, pick, play, big, sub, message: "", until: 0 };
+    w.body.replaceChildren(box);
+    play.onclick = async () => {
+      const o = w.speaker;
+      play.disabled = true; o.until = Date.now() + 10500; o.message = "Starting…"; sub.textContent = o.message;
+      try {
+        const r = await call("api/speaker-test", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sound: pick.value }) });
+        state.speaker.tests = r.tests; o.message = "Sent to the speaker"; box.classList.add("playing");
+        setTimeout(() => box.classList.remove("playing"), 6000);
+      } catch (e) { o.message = `Not played: ${e.message}`; }
+      sub.textContent = o.message;
+      setTimeout(() => { o.message = ""; w.update(); }, Math.max(0, o.until - Date.now()));
+    };
+  }
+  const o = w.speaker, { sounds, tests } = state.speaker;
+  o.box.classList.toggle("on", s.value === 1);
+  o.big.textContent = show(s, s.value);
+  if (!o.message) o.sub.textContent = tests.length ? `Last test ${when(tests[0].ms)}` : sounds.length ? "Not tested yet" : "No audio alert to test with";
+  if (o.pick.options.length !== sounds.length) o.pick.replaceChildren(...sounds.map((x) => el("option", { value: x.id }, x.label)));
+  o.pick.hidden = sounds.length < 2; o.play.hidden = !sounds.length;
+  o.play.disabled = s.value !== 1 || Date.now() < o.until;
+}
+function trafficMirror({ start, end }, received, sent) {
+  // Received rises above the middle line, sent falls below it, on one scale.
+  const all = [...received, ...sent].map((p) => p[1]).filter((v) => v !== null);
+  if (!all.length) return el("div", { className: "sub" }, "Measuring traffic…");
+  const first = Math.min(...[received, sent].filter((p) => p.length).map((p) => p[0][0]));
+  start = Math.min(Math.max(start, first), end - 60e3);
+  const top = Math.max(...all, 1), x = (t) => (Math.max(start, t) - start) / (end - start) * 300;
+  const g = svg("svg", { viewBox: "0 0 300 40", preserveAspectRatio: "none", "aria-hidden": "true" });
+  for (const [points, name, way] of [[received, "rx", -1], [sent, "tx", 1]]) {
+    let d = "";
+    points.forEach(([t, v], i) => { if (v !== null) d += `M${x(t)} 20V${20 + way * 19 * v / top}H${x(points[i + 1]?.[0] ?? end)}V20Z`; });
+    g.append(svg("path", { class: name, d }));
+  }
+  g.append(svg("line", { class: "mid", x1: 0, x2: 300, y1: 20, y2: 20 }));
+  return g;
+}
+const rates = () => ["received", "sent"].map((k) => sensor(`snmp.${k}`)?.value ?? null);
+function networkInto(w, s) {
+  const n = state.network, [rx, tx] = rates(), text = (v) => (v === null ? "–" : rate(v));
+  w.node.classList.toggle("alerting", !!s.alerting);
+  const top = el("div", { className: "top" }, el("div", { className: "big" }, show(s, s.value)),
+    el("div", { className: "sub" }, n.ok ? `${rate(n.speed)}${n.errors ? `, ${n.errors} errors` : ", no errors"}` : "No SNMP answer"),
+    el("div", { className: "rates" }, el("span", { className: "rx", title: "Received by the NetBotz" }, el("i", {}, "↓ "), text(rx)), el("span", { className: "tx", title: "Sent by the NetBotz" }, el("i", {}, "↑ "), text(tx))));
+  if (!w.spark) { w.spark = el("div", { className: "spark" }); w.body.replaceChildren(el("div", { className: "reading" }, top, w.spark)); }
+  else w.body.firstChild.firstChild.replaceWith(top);
+  trendInto(w, async (a, b) => { const [p, q] = await Promise.all([history("snmp.received")(a, b), history("snmp.sent")(a, b)]); return trafficMirror(p, p.points, q.points); });
+}
+const fact = (name, value) => el("div", {}, el("span", { className: "sub" }, name), el("strong", {}, value));
+function networkFacts() {
+  const n = state.network;
+  if (!n?.ok) return [fact("Network", n ? "No SNMP answer" : "SNMP is off")];
+  return [fact("Link", `${n.name}, ${rate(n.speed)}`), fact("Received since restart", bytes(n.received)), fact("Sent since restart", bytes(n.sent)), fact("Errors", String(n.errors))];
+}
+function deviceFacts() {
+  const p = state.product, n = state.network, off = state.appliance.clock_offset_ms;
+  return [fact("Model", p.model || "Unknown"), fact("Firmware", p.firmware || "Unknown"), ...(n?.ok ? [fact("Running for", ago(n.started_ms))] : []),
+    fact("Clock", off === null ? "Unknown" : Math.abs(off) < 2000 ? "Correct" : `Off by ${Math.round(Math.abs(off) / 1000)} s`), ...networkFacts()];
+}
 function build(key) {
   const [type, id] = key.split(":");
   const body = el("div", { className: "body" }), title = el("h2"), node = el("section", { className: "widget" }, title, body);
   const w = { node, body, title, update() {} };
   const clickable = type === "motion" || type === "value" || type === "chart";
   title.append(clickable ? el("button", { title: "Open a closer look", onclick: () => !editing && openDetail(type === "motion" ? "motion" : id) }, titleOf(key)) : titleOf(key));
+  node.classList.toggle("graph", type === "chart");
   if (type === "camera") cameraWidget(w);
+  else if (type === "device") w.update = () => body.replaceChildren(el("div", { className: "facts" }, ...deviceFacts()));
   else if (type === "status") w.update = () => {
     const list = [...state.sensors].sort((a, b) => b.alerting - a.alerting || (a.value === null) - (b.value === null) || a.label.localeCompare(b.label));
     body.replaceChildren(el("table", {}, el("tbody", {}, ...list.map((s) => el("tr", { className: s.value === null ? "off" : "" }, el("td", {}, (s.alerting ? "▲ " : "") + sensorName(s)), el("td", {}, show(s, s.value)))))));
@@ -331,11 +416,13 @@ function build(key) {
     };
   } else w.update = () => {
     const s = sensor(id);
-    if (!s) return (w.spark = null), body.replaceChildren(el("p", { className: "sub" }, "This sensor has not been seen. It appears here once it is connected."));
+    if (!s) return (w.spark = w.speaker = null), body.replaceChildren(el("p", { className: "sub" }, "This sensor has not been seen. It appears here once it is connected."));
     if (type === "chart") return chartInto(w, s, history(id));
+    if (s.kind === "nbSpeakerPlugSnr") return speakerInto(w, s);
+    if (s.kind === "nbLinkStatusSnr" && state.network) return networkInto(w, s);
     if (!w.spark) body.replaceChildren();
     valueInto(w, s);
-    if (isNumeric(s)) trendInto(w, id);
+    if (isNumeric(s)) trendInto(w, async (a, b) => sparkline(await history(id)(a, b)));
   };
   return w;
 }
@@ -376,7 +463,9 @@ function position() {
   }
 }
 function render() {
-  document.title = $("title").textContent = shown.display.title;
+  const auto = shown.display.title === "auto", p = state.product;
+  document.title = $("title").textContent = auto ? p.model || "NetBotz" : shown.display.title;
+  $("model").textContent = auto ? p.name || "" : [p.model, p.name].filter(Boolean).join(", ");
   if (shown.display.theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = shown.display.theme;
   const keys = Object.keys(layout);
   for (const [k, w] of widgets) if (!(k in layout)) { w.close?.(); w.node.remove(); widgets.delete(k); }
@@ -392,11 +481,37 @@ function applySaved() {
 }
 
 // ---- Editing ----
+const SIZES = { Small: [3, 2], Medium: [4, 3], Wide: [6, 4], Large: [6, 6], "Full width": [12, 6] };
+function sizePicker(key) {
+  const pick = el("select", { className: "sizes", ariaLabel: `Size of ${titleOf(key)}` });
+  const fill = () => {
+    const now = layout[key], text = ([, , w, h]) => `${w} × ${h}`;
+    const others = Object.keys(layout).filter((k) => k !== key);
+    pick.replaceChildren(el("option", { value: "" }, text(now)),
+      el("optgroup", { label: "Standard sizes" }, ...Object.entries(SIZES).map(([n, z]) => el("option", { value: z.join() }, `${n} (${z.join(" × ")})`))),
+      el("optgroup", { label: "Same size as" }, ...others.map((k) => el("option", { value: layout[k].slice(2).join() }, `${titleOf(k)}${k.startsWith("chart:") ? " graph" : ""} (${text(layout[k])})`))));
+  };
+  pick.addEventListener("pointerdown", fill); pick.addEventListener("focus", fill);
+  pick.addEventListener("change", () => {
+    if (!pick.value) return;
+    const [w, h] = pick.value.split(",").map(Number), [c, r] = layout[key];
+    change(key, [c, r, w, h], true); layout = settle(layout); render(); fill();
+  });
+  widgets.get(key).fill = fill; fill();
+  return pick;
+}
+function showSize(key, on) {
+  const node = widgets.get(key).node;
+  node.querySelector(".badge")?.remove();
+  const [, , w, h] = layout[key];
+  if (on) node.append(el("div", { className: "badge" }, `${w} × ${h}`));
+  for (const [k, o] of widgets) o.node.classList.toggle("same", on && k !== key && layout[k]?.[2] === w && layout[k]?.[3] === h);
+}
 function decorate(key) {
   const w = widgets.get(key), node = w.node;
   node.tabIndex = 0;
   node.setAttribute("aria-label", `${titleOf(key)}. Arrow keys move, Shift and arrows resize, Delete removes.`);
-  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" })];
+  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" }), sizePicker(key)];
   node.append(...w.extra);
   w.down = (e) => {
     if (narrow() || e.button || e.target.closest("button.remove, select")) return;
@@ -407,9 +522,11 @@ function decorate(key) {
     const move = (m) => {
       const dx = Math.round((m.pageX - x0) / cw), dy = Math.round((m.pageY - y0) / 72);
       change(key, size ? [first[0], first[1], first[2] + dx, first[3] + dy] : [first[0] + dx, first[1] + dy, first[2], first[3]], true, origin);
+      if (size) showSize(key, true);
     };
+    if (size) showSize(key, true);
     const up = () => {
-      node.removeEventListener("pointermove", move); node.classList.remove("moving");
+      node.removeEventListener("pointermove", move); node.classList.remove("moving"); showSize(key, false);
       layout = settle(layout); render();
     };
     node.addEventListener("pointermove", move);
@@ -434,6 +551,7 @@ function change(key, [c, r, w, h], keep, from = layout) {
   if (String(layout[key]) === String([c, r, w, h])) return;
   layout = settle({ ...from, [key]: [c, r, w, h] }, keep ? key : undefined);
   position();
+  for (const w of widgets.values()) w.fill?.();
 }
 function removeWidget(key) { const next = { ...layout }; delete next[key]; layout = settle(next); render(); }
 function setEditing(on) {
@@ -441,11 +559,11 @@ function setEditing(on) {
   document.body.classList.toggle("editing", on);
   $("edit").hidden = on; $("edit-bar").hidden = !on; $("edit-help").hidden = !on;
   $("edit-help").textContent = narrow() ? "Add or remove widgets here. To move and resize them, use a wider screen or turn your phone sideways."
-    : "Drag a widget to move it, or drag its corner to resize it. Nothing changes for others until you save.";
+    : "Drag a widget to move it, or drag its corner to resize it. Everything snaps to the grid. To match sizes exactly, pick “Same size as” from the size menu on a widget; while you resize, widgets of the same size are outlined. Nothing changes for others until you save.";
   for (const [k, w] of widgets) {
     if (on) decorate(k);
     else if (w.extra) {
-      w.extra.forEach((n) => n.remove()); w.extra = null; w.node.removeAttribute("tabindex"); w.node.removeAttribute("aria-label");
+      w.extra.forEach((n) => n.remove()); w.extra = w.fill = null; w.node.removeAttribute("tabindex"); w.node.removeAttribute("aria-label");
       w.node.removeEventListener("pointerdown", w.down); w.node.removeEventListener("keydown", w.key);
     }
   }
@@ -465,10 +583,10 @@ $("save").onclick = async () => {
   } finally { $("save").disabled = false; }
 };
 $("add").onclick = () => {
-  const real = ["camera", "status", ...(hasMotion() ? ["motion"] : []), ...state.sensors.flatMap((s) => [`value:${s.id}`, ...(isNumeric(s) ? [`chart:${s.id}`] : [])])];
+  const real = ["camera", "status", "device", ...(hasMotion() ? ["motion"] : []), ...state.sensors.flatMap((s) => [`value:${s.id}`, ...(isNumeric(s) ? [`chart:${s.id}`] : [])])];
   const button = (key, text) => el("button", { onclick: () => {
     const [type, id] = key.split(":"), bottom = Math.max(0, ...Object.values(layout).map((p) => p[1] + p[3] - 1));
-    const size = { camera: [7, 8], status: [5, 8], motion: [12, 6], chart: [6, 4], value: [3, 2] }[type] || (SAMPLES[id].states ? [3, 3] : [6, 4]);
+    const size = { camera: [7, 8], status: [5, 8], device: [6, 3], motion: [12, 6], chart: [6, 4], value: [3, 2] }[type] || (SAMPLES[id].states ? [3, 3] : [6, 4]);
     layout = settle({ ...layout, [key]: [1, bottom + 1, ...size] });
     render(); $("picker").close(); widgets.get(key).node.scrollIntoView({ block: "center" });
   } }, text);
@@ -513,11 +631,22 @@ async function drawDetail() {
       $("detail-body").replaceChildren(el("p", {}, motionSummary(data)), motionStrip(data, width), motionPictures(data.events, 200), motionTable(data.events));
       return;
     }
+    if (s.kind === "nbLinkStatusSnr" && state.network) {
+      const both = await Promise.all(["received", "sent"].map((k) => history(`snmp.${k}`)(Math.round(start), Math.round(end))));
+      if (mine !== detail) return;
+      $("detail-body").replaceChildren(el("div", { className: "facts" }, ...networkFacts()), ...["received", "sent"].flatMap((k, i) => {
+        const r = sensor(`snmp.${k}`), st = both[i].stats;
+        return !r ? [] : [el("h3", {}, r.label), el("p", { className: "sub" }, st ? `Average ${rate(st.avg)}, highest ${rate(st.max)}` : ""),
+          lineChart(r, both[i], width, 220, (a, b) => { detail = { id, start: a, end: b }; drawDetail(); }), csv(r.id, query)];
+      }));
+      return;
+    }
     if (!isNumeric(s)) {
       const data = await call(`api/history?sensor=${encodeURIComponent(id)}&${query}`);
       if (mine !== detail) return;
       const rows = [...data.points].reverse().map(([t, v]) => el("tr", {}, el("td", {}, when(t)), el("td", {}, show(s, v))));
-      $("detail-body").replaceChildren(...(data.truncated ? [el("p", {}, `Showing the latest ${rows.length} changes. Download the CSV for all of them.`)] : []), csv(id, query), el("table", {}, el("tbody", {}, ...rows)));
+      const tests = s.kind === "nbSpeakerPlugSnr" ? [el("h3", {}, "Tests from this dashboard"), state.speaker.tests.length ? el("table", {}, el("tbody", {}, ...state.speaker.tests.map((x) => el("tr", {}, el("td", {}, when(x.ms)), el("td", {}, x.label))))) : el("p", {}, "None yet."), el("h3", {}, "Connection")] : [];
+      $("detail-body").replaceChildren(...tests, ...(data.truncated ? [el("p", {}, `Showing the latest ${rows.length} changes. Download the CSV for all of them.`)] : []), csv(id, query), el("table", {}, el("tbody", {}, ...rows)));
       return;
     }
     const data = await history(id)(Math.round(start), Math.round(end));
@@ -540,10 +669,14 @@ function health() {
   $("health").textContent = a.ok ? `Live, updated ${clock(a.last_ok)}` : `Not updating: ${a.error || "no recent data"}${a.last_ok ? `. Last data ${when(a.last_ok)}` : ""}`;
   if (!editing) notice(state.settings.error ? `${state.settings.error}. Showing the last good settings.` : "");
 }
+let loadedBuild = null;
 async function loop() {
   try {
     const first = !state;
     state = await call("api/status");
+    loadedBuild ??= state.build;
+    // The dashboard was updated: this page's code may not fit it any more.
+    if (state.build !== loadedBuild && !editing && !document.querySelector("dialog[open]")) return location.reload();
     if (!editing && (first || state.settings.version !== base || !Object.keys(state.settings.layout).length)) applySaved();
     health(); render();
   } catch (e) { $("health").className = "bad"; $("health").textContent = `Dashboard unreachable: ${e.message}`; }

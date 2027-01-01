@@ -50,7 +50,7 @@ def test_two_people_saving_do_not_overwrite_each_other(conf):
 
 def test_broken_hand_edit_keeps_last_good_settings_and_blocks_saving(conf):
     s = Settings(conf)
-    conf.write_text(EXAMPLE.replace("title = NetBotz", "title = Rack"))
+    conf.write_text(EXAMPLE.replace("title = auto", "title = Rack"))
     s.current()
     conf.write_text("[display]\ntemperature = K\n")
     now = s.current()

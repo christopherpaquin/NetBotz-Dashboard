@@ -1,7 +1,7 @@
-"""Read-only client for the NetBotz appliance's XML query interface.
+"""Client for the NetBotz appliance's web interface.
 
-Only two kinds of request exist here, both GET: `variable-query` reads and
-camera stills. Nothing in this module can change the appliance.
+Three kinds of request exist here: `variable-query` reads, camera stills, and
+testing an audio alert, which plays a sound. Nothing here changes settings.
 """
 
 from __future__ import annotations
@@ -55,6 +55,14 @@ class Camera:
     label: str
     enclosure: str
     resolutions: list[str]
+
+
+@dataclass
+class Sound:
+    """An audio alert action configured on the appliance."""
+
+    id: str
+    label: str
 
 
 @dataclass
@@ -150,6 +158,20 @@ def parse_cameras(document: bytes) -> list[Camera]:
     return cameras
 
 
+AUDIO_ACTIONS = {"nbAlertActCls_nbPlayAudioAlert", "nbAlertActCls_nbPlayCustAudioAlert"}
+
+
+def parse_sounds(document: bytes) -> list[Sound]:
+    """Only actions that play audio: others would send e-mail, SMS, and so on."""
+    return [
+        Sound(v.get("varid", ""), _text(_slot(v, "nbLabel")) or v.get("varid", ""))
+        for v in _root(document).findall("variable")
+        if v.get("classpath", "").startswith("/nbAlertAction")
+        and _text(_slot(v, "nbAlertActionCls")) in AUDIO_ACTIONS
+        and ID_RE.fullmatch(v.get("varid", ""))
+    ]
+
+
 def reading_query(start_ms: int, end_ms: int) -> str:
     slots = "".join(
         f'<incmeta slotid="{s}"/>' for s in ("nbLabel", "nbUnitsID", "nbEnum", "nbEncID")
@@ -169,6 +191,36 @@ CAMERA_QUERY = (
     '<type-class-query class="nbCamera"/><type-class-query class="nbEnclosure"/>'
     "</variable-query>"
 )
+
+
+# incvalue="no" leaves out the actions' own settings, which hold addresses and
+# passwords that this program has no use for.
+SOUND_QUERY = (
+    '<variable-query><result-filter incvalue="no"><incmeta slotid="nbLabel"/>'
+    '<incmeta slotid="nbAlertActionCls"/></result-filter>'
+    '<type-class-query class="nbAlertAction"/></variable-query>'
+)
+
+
+PRODUCT_QUERY = (
+    '<variable-query><result-filter incvalue="no"><incmeta slotid="nbProductData"/>'
+    '</result-filter><id-query varid="nbBaseEnclosure"/></variable-query>'
+)
+
+
+def parse_product(document: bytes) -> dict[str, str]:
+    """Model details; whatever the appliance leaves out is an empty string."""
+    fields = {
+        e.get("fieldid"): _text(e[0])
+        for e in _root(document).iterfind(".//struct-element")
+        if len(e)
+    }
+    firmware = re.match(r"V?(\d+(?:_\d+)*?)(?:_\d{8}.*)?$", fields.get("appversion", ""))
+    return {
+        "model": fields.get("model", ""),
+        "name": fields.get("fullmodel", ""),
+        "firmware": firmware[1].replace("_", ".") if firmware else fields.get("appversion", ""),
+    }
 
 
 class Client:
@@ -259,6 +311,23 @@ class Client:
 
     def cameras(self) -> list[Camera]:
         return parse_cameras(self._query(CAMERA_QUERY))
+
+    def product(self) -> dict[str, str]:
+        return parse_product(self._query(PRODUCT_QUERY))
+
+    def sounds(self) -> list[Sound]:
+        return parse_sounds(self._query(SOUND_QUERY))
+
+    def play(self, sound: str) -> None:
+        """Play an audio alert. Checks with the appliance first that the action
+        still is one, because it can be edited there at any time."""
+        if sound not in {s.id for s in self.sounds()}:
+            raise ApplianceError("that audio alert no longer exists on the appliance")
+        self._acquire()
+        try:
+            self._get_locked(f"/testalertact?ACT_ID={sound}")
+        finally:
+            self._lock.release()
 
     def frame(self, camera: str, resolution: str, max_age: float = 1.0) -> bytes:
         """Return a JPEG; simultaneous viewers share one appliance request."""

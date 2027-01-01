@@ -69,6 +69,26 @@ CAMERA = (
 )
 
 
+def action(varid, cls):
+    return (
+        f'<variable varid="{varid}" classpath="/nbAlertAction"><metadata slotid="nbLabel">'
+        f'<nls-string-val raw="x">{varid} label</nls-string-val></metadata>'
+        f'<metadata slotid="nbAlertActionCls"><varid-val>{cls}</varid-val></metadata></variable>'
+    )
+
+
+ACTIONS = action("beep", "nbAlertActCls_nbPlayAudioAlert") + action(
+    "mail", "nbAlertActCls_nbSendEmail"
+)
+PRODUCT = (
+    '<variable varid="nbBaseEnclosure" classpath="/nbEnclosure"><metadata slotid="nbProductData">'
+    '<struct-val><struct-element fieldid="model"><string-val>NBRK0450</string-val></struct-element>'
+    '<struct-element fieldid="fullmodel"><string-val>Rack Monitor 450</string-val></struct-element>'
+    '<struct-element fieldid="appversion"><string-val>V4_6_4_20190208_1407</string-val>'
+    "</struct-element></struct-val></metadata></variable>"
+)
+
+
 @pytest.fixture(scope="session")
 def cert(tmp_path_factory):
     folder = tmp_path_factory.mktemp("tls")
@@ -99,6 +119,10 @@ class Appliance:
                 body = JPEG if self.path.startswith("/images/") else outer.body
                 if "nbCameraModeRes" in self.path:
                     body = document(NOW, CAMERA)
+                elif "nbAlertActionCls" in self.path:
+                    body = document(NOW, ACTIONS)
+                elif "nbProductData" in self.path:
+                    body = document(NOW, PRODUCT)
                 self.send_response(outer.status)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()

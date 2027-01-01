@@ -4,8 +4,10 @@
 ![Tested on](https://img.shields.io/badge/tested%20on-Ubuntu%2026.04-orange)
 ![Python](https://img.shields.io/badge/python-3.9%2B-blue)
 
-A modern, read-only web dashboard that gives APC NetBotz appliances a second
-life, without the old Java client.
+A modern web dashboard that gives APC NetBotz appliances a second life, without
+the old Java client.
+
+![The dashboard, showing readings, graphs, speaker, and network widgets](docs/dashboard.png)
 
 - [Overview](#-overview)
 - [Requirements](#-requirements)
@@ -14,6 +16,7 @@ life, without the old Java client.
 - [Usage](#-usage)
 - [Configuration](#-configuration)
 - [Sensors](#-sensors)
+- [Other models](#-other-models)
 - [Troubleshooting](#-troubleshooting)
 - [Security](#-security)
 - [Uninstall](#-uninstall)
@@ -31,13 +34,15 @@ life, without the old Java client.
 | Motion timeline with pictures | ✅ |
 | Drag-and-drop layout, shared by everyone | ✅ |
 | Celsius/Fahrenheit, clock, date, and time zone | ✅ |
-| Nine themes, including high contrast | ✅ |
+| Ten themes, including high contrast | ✅ |
+| Network speed and traffic, using SNMP | ✅ Optional |
+| Play a test sound on the appliance's speaker | ✅ |
 | Changing appliance settings | ❌ By design |
 
 | Appliance | Status |
 | --- | --- |
 | Rack Monitor 450, firmware 4.6.4 | ✅ Tested |
-| Other models with the same web page (355, 455, 550, 570) | ⚠️ Untested |
+| Anything else | ⚠️ Unknown, see [Other models](#-other-models) |
 
 This project is not affiliated with APC or Schneider Electric.
 
@@ -55,7 +60,7 @@ This project is not affiliated with APC or Schneider Electric.
 ```text
 ┌──────────┐  HTTPS, read-only  ┌───────────────────┐  HTTPS + login  ┌─────────┐
 │ NetBotz  │ ◄───────────────── │ netbotz-dashboard │ ◄────────────── │ Browser │
-└──────────┘   every 5 seconds  └─────────┬─────────┘                 └─────────┘
+└──────────┘   + optional SNMP  └─────────┬─────────┘                 └─────────┘
                                           │
                          history.sqlite3, snapshots/, dashboard.conf
 ```
@@ -82,6 +87,10 @@ without questions, fill in `.env` first (copy `.env-template`).
 - Click a sensor or **Motion** for a closer look, then drag to zoom.
 - Press **Edit** to move, resize, add, or remove widgets and to change units.
   **Save for everyone** writes `dashboard.conf`.
+- While editing, everything snaps to a 12-column grid. The size menu on each
+  widget can copy the exact size of another one.
+- The **Speakers** widget plays an audio alert that is already set up on the
+  appliance. Without one, create a *Play Audio Alert* action in Advanced View.
 - With a keyboard: arrow keys move the selected widget, Shift and arrows resize
   it, and Delete removes it.
 
@@ -104,6 +113,25 @@ Both files explain their own settings. Each save from the web page first copies
 Every sensor the appliance reports appears by itself. Under **Edit**, **Add
 widget** also has sample modules with made-up data for sensors you do not have.
 
+Network widgets need `SNMP_COMMUNITY` in `.env`, and SNMP v1 or v2c turned on in
+the appliance. Traffic updates about every 30 seconds, because the appliance
+refreshes its own counters slowly.
+
+---
+
+## 🧪 Other models
+
+Only the Rack Monitor 450 (NBRK0450) has been tested. Others may work if their
+web page answers this, which asks for a login and then returns XML:
+
+```text
+https://YOUR-NETBOTZ/xmlQuery.priv?QUERY=<variable-query/>
+```
+
+Please open an issue to say whether yours works, with its model and firmware.
+Do not post passwords, pictures, or full XML answers: those can contain your
+settings.
+
 ---
 
 ## 🔧 Troubleshooting
@@ -122,6 +150,10 @@ widget** also has sample modules with made-up data for sensors you do not have.
 ## 🔒 Security
 
 - Do not expose this to the internet. It shows a camera.
+- It never changes the appliance's settings. Its only effect there is the test
+  sound; set `SPEAKER_TEST=false` to turn that off.
+- SNMP v1 and v2c send the community name unencrypted. Use a read-only one that
+  is not also a password.
 - Everyone with the dashboard login can change the shared layout.
 - `.env` holds passwords and is ignored by git.
 - Change the appliance's factory password.

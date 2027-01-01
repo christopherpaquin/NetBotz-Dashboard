@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 import csv
+import hashlib
 import hmac
 import io
 import json
@@ -13,6 +14,7 @@ import re
 import ssl
 import time
 import urllib.parse
+from collections.abc import Callable
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -21,7 +23,7 @@ from typing import Any
 from .client import ApplianceError, Client
 from .collector import Collector
 from .config import Config
-from .settings import Conflict, Settings, SettingsError
+from .settings import Conflict, Settings
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -30,6 +32,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 SNAPSHOT_RE = re.compile(r"/snapshots/(\d+-[A-Za-z0-9_\-]+\.jpg)")
 CAMERA_RE = re.compile(r"/camera/([A-Za-z0-9_.\-]+)\.jpg")
@@ -42,6 +45,9 @@ class App:
         self.config, self.client = config, client
         self.store, self.collector = store, collector
         self.settings = Settings(config.settings_file)
+        # Lets open pages notice an update and reload themselves.
+        files = b"".join((STATIC / name).read_bytes() for name, _ in ASSETS.values())
+        self.build = hashlib.sha256(files).hexdigest()[:12]
         self.snapshot_dir = config.data_dir / "snapshots"
 
     def authorized(self, header: str | None) -> bool:
@@ -57,6 +63,7 @@ class App:
 
     def status(self) -> dict[str, Any]:
         return {
+            "build": self.build,
             "settings": self.settings.current(),
             "now": time.time_ns() // 1_000_000,
             "appliance": self.collector.status(),
@@ -65,6 +72,14 @@ class App:
                 for c in self.collector.cameras
             ],
             "sensors": self.store.sensors(),
+            "product": self.collector.product,
+            "network": self.collector.network.status if self.collector.network else None,
+            "speaker": {
+                "sounds": [{"id": s.id, "label": s.label} for s in self.collector.sounds]
+                if self.config.speaker_test
+                else [],
+                "tests": self.store.sound_tests(),
+            },
         }
 
 
@@ -108,36 +123,66 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": str(exc)}, 400)
 
     def do_PUT(self) -> None:
+        self._change("/api/settings", self._save)
+
+    def do_POST(self) -> None:
+        self._change("/api/speaker-test", self._play)
+
+    def _change(self, path: str, action: Callable[[dict[str, Any]], None]) -> None:
         try:
-            self._save()
+            body = self._body(path)
+            if body is not None:
+                action(body)
         except (ConnectionError, TimeoutError, ssl.SSLError):
             self.close_connection = True
+        except ApplianceError as exc:
+            self._json({"error": str(exc)}, 502)
 
-    def _save(self) -> None:
-        """Save display settings. The only thing this server can change."""
+    def _body(self, path: str) -> dict[str, Any] | None:
+        """The checked JSON body of a request that changes something, or None
+        if it was refused and answered."""
         self.close_connection = True
         length = self.headers.get("Content-Length", "")
         if not re.fullmatch(r"[0-9]{1,8}", length) or int(length) > MAX_BODY:
-            return self._json({"error": "request is too large"}, 413)
+            self._json({"error": "request is too large"}, 413)
+            return None
         # Read it even if it is refused below: closing with unread data would
         # reset the connection and hide the answer.
         raw = self.rfile.read(int(length))
         if not self._login():
-            return
-        if urllib.parse.urlsplit(self.path).path != "/api/settings":
-            return self._json({"error": "not found"}, 404)
+            return None
+        if urllib.parse.urlsplit(self.path).path != path:
+            self._json({"error": "not found"}, 404)
+            return None
         # A page on another site cannot send JSON here without a CORS preflight,
         # which this server never answers.
         if self.headers.get_content_type() != "application/json":
-            return self._json({"error": "expected JSON"}, 415)
+            self._json({"error": "expected JSON"}, 415)
+            return None
         try:
             body = json.loads(raw)
-            if not isinstance(body, dict):
-                raise SettingsError("expected an object")
+        except ValueError:
+            body = None
+        if not isinstance(body, dict):
+            self._json({"error": "expected a JSON object"}, 400)
+            return None
+        return body
+
+    def _play(self, body: dict[str, Any]) -> None:
+        if not self.app.config.speaker_test:
+            return self._json({"error": "speaker tests are turned off"}, 403)
+        try:
+            self.app.collector.play(str(body.get("sound")))
+        except ValueError as exc:
+            return self._json({"error": str(exc)}, 409)
+        self._json({"tests": self.app.store.sound_tests()})
+
+    def _save(self, body: dict[str, Any]) -> None:
+        try:
             self.app.settings.save(body.get("settings"), str(body.get("version")))
         except Conflict as exc:
             return self._json({"error": str(exc)}, 409)
-        except ValueError as exc:  # includes SettingsError and bad JSON
+        except ValueError as exc:  # includes SettingsError
             return self._json({"error": str(exc)}, 400)
         except OSError as exc:
             log.error("cannot save settings: %s", exc)

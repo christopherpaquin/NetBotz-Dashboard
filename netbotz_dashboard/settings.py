@@ -29,11 +29,12 @@ CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
         "amber",
         "paper",
         "contrast",
+        "panels",
     ),
     ("camera", "rotate"): ("0", "90", "180", "270"),
     ("camera", "flip"): ("none", "horizontal", "vertical"),
 }
-WIDGET_RE = re.compile(r"(camera|status|motion|(value|chart|sample):[A-Za-z0-9_.\-]{1,128})")
+WIDGET_RE = re.compile(r"(camera|status|motion|device|(value|chart|sample):[A-Za-z0-9_.\-]{1,128})")
 SECTIONS = ("display", "camera", "layout")
 COLUMNS, MAX_ROW, MAX_HEIGHT, MAX_WIDGETS = 12, 500, 40, 200
 BACKUPS = 10
@@ -66,7 +67,7 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
         if value not in options:
             raise SettingsError(f"{key} must be one of: {', '.join(options)}")
         clean[section][key] = value
-    title = str(sections["display"].get("title") or "NetBotz").strip()
+    title = str(sections["display"].get("title") or "auto").strip()
     if not title.isprintable() or not 1 <= len(title) <= 80:
         raise SettingsError("title must be 1 to 80 characters on one line")
     clean["display"]["title"] = title

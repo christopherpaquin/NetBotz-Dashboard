@@ -1,7 +1,7 @@
 import pytest
 from conftest import JPEG, NOW
 
-from netbotz_dashboard.client import ApplianceError, Camera, Reading, Sensor
+from netbotz_dashboard.client import ApplianceError, Camera, Reading, Sensor, Sound
 from netbotz_dashboard.collector import DAY_MS, Collector
 from netbotz_dashboard.store import Store
 
@@ -27,6 +27,15 @@ class FakeClient:
 
     def cameras(self):
         return [Camera("cam", "Cam", "nbOwlEnc_0", ["640x480"])]
+
+    def sounds(self):
+        return [Sound("beep", "Beep")]
+
+    def product(self):
+        return {"model": "M"}
+
+    def play(self, sound):
+        self.played = [*getattr(self, "played", []), sound]
 
     def frame(self, camera, resolution, max_age=1.0):
         self.frames += 1
@@ -162,3 +171,58 @@ def test_state_changes_are_never_averaged(tmp_path):
     rows, truncated = store.changes("d", 1, 86_400_000)
     assert store.has_states("d") and truncated and len(rows) == 2000
     assert {v for _, v in rows} == {0.0, 2.0} and rows[-1][0] == 3000
+
+
+def test_sounds_are_limited_to_known_ones_and_rate_limited(rig):
+    world, fake, store, make, _ = rig
+    c = make()
+    c.poll_once()
+    with pytest.raises(ValueError, match="no such sound"):
+        c.play("mail")
+    c.play("beep")
+    with pytest.raises(ValueError, match="wait"):
+        c.play("beep")
+    world["now"] += 11_000
+    c.play("beep")
+    assert fake.played == ["beep", "beep"]
+    assert [t["label"] for t in store.sound_tests()] == ["Beep", "Beep"]
+
+
+def test_network_samples_do_not_move_the_sensor_poll_time(rig):
+    world, fake, store, make, _ = rig
+    make().poll_once()
+    before = store.last_poll()
+    store.record(
+        [Sensor("n", "n", "k", "", "", [], [(NOW + 5, 1.0)])], set(), 0, NOW + 99, polled=False
+    )
+    assert store.last_poll() == before
+
+
+def test_optional_details_failing_does_not_cost_a_picture(rig):
+    world, fake, store, make, _ = rig
+
+    def broken():
+        raise ApplianceError("busy")
+
+    fake.sounds = fake.product = broken
+    fake.events.append((NOW - 1000, 1.0))
+    make().poll_once()
+    assert motions(store)[0]["file"] and store.last_poll() == NOW
+
+
+def test_motion_is_kept_for_the_next_poll_if_the_camera_list_fails(rig):
+    world, fake, store, make, _ = rig
+    real = fake.cameras
+
+    def broken():
+        raise ApplianceError("busy")
+
+    fake.cameras = broken
+    fake.events.append((NOW - 1000, 1.0))
+    c = make()
+    with pytest.raises(ApplianceError):
+        c.poll_once()
+    fake.cameras = real
+    world["now"] += 5000
+    c.poll_once()
+    assert motions(store)[0]["file"]

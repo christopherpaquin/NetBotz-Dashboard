@@ -82,8 +82,28 @@ def test_frame_rejects_path_tricks(appliance, cam, res):
     assert appliance.requests == []
 
 
-def test_only_read_requests_are_possible(appliance):
+def test_polling_only_reads(appliance):
     c = client(appliance)
     c.read(0, 1)
     c.cameras()
     assert all(r.startswith("/xmlQuery.priv?QUERY=<variable-query") for r in appliance.requests)
+
+
+def test_only_audio_actions_can_be_played(appliance):
+    c = client(appliance)
+    assert [s.id for s in c.sounds()] == ["beep"]
+    with pytest.raises(ApplianceError, match="no longer exists"):
+        c.play("mail")
+    assert not any("testalertact" in r for r in appliance.requests)
+    c.play("beep")
+    assert appliance.requests[-1] == "/testalertact?ACT_ID=beep"
+    # Action settings hold passwords, so they must never be asked for.
+    assert all('incvalue="no"' in r for r in appliance.requests if "nbAlertAction" in r)
+
+
+def test_product(appliance):
+    assert client(appliance).product() == {
+        "model": "NBRK0450",
+        "name": "Rack Monitor 450",
+        "firmware": "4.6.4",
+    }

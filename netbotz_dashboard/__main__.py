@@ -15,6 +15,7 @@ from .client import Client
 from .collector import Collector
 from .config import ConfigError, load
 from .server import App, Server, tls_context
+from .snmp import NetworkMonitor, Snmp
 from .store import Store
 
 
@@ -41,10 +42,15 @@ def main() -> int:
         tls=config.tls, fingerprint=config.fingerprint,
     )  # fmt: skip
     store = Store(config.data_dir / "history.sqlite3")
+    network = None
+    if config.snmp_community:
+        network = NetworkMonitor(
+            Snmp(config.host, config.snmp_port, config.snmp_community, config.snmp_version)
+        )
     collector = Collector(
         client, store, snapshots, poll_seconds=config.poll_seconds,
         sample_days=config.sample_days, snapshot_days=config.snapshot_days,
-        snapshot_max=config.snapshot_max,
+        snapshot_max=config.snapshot_max, network=network,
     )  # fmt: skip
     try:
         server = Server(App(config, client, store, collector), tls_context(config))
@@ -53,6 +59,8 @@ def main() -> int:
         return 1
     worker = threading.Thread(target=collector.run, name="collector", daemon=True)
     worker.start()
+    if network:
+        threading.Thread(target=collector.run_network, name="network", daemon=True).start()
     signal.signal(
         signal.SIGTERM, lambda *_: threading.Thread(target=server.shutdown, daemon=True).start()
     )

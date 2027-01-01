@@ -3,7 +3,7 @@
 ## Requirements
 
 - Live camera, sensor readings, alerts, history, and a motion timeline for
-  NetBotz appliances, read-only.
+  NetBotz appliances, without changing their settings.
 - Long-term history kept locally, because the appliance holds only hours.
 - A shared layout that anyone with the login can rearrange and save.
 - One commented settings file that can also be edited by hand.
@@ -23,6 +23,13 @@
   the appliance shifts its stored history with it, so an entry's age stays
   right but its timestamp changes.
 - `GET /images/CAMERA/WIDTHxHEIGHT/campic.jpg` returns a still.
+- `GET /testalertact?ACT_ID=ID` runs an alert action as a test. Actions can also
+  send e-mail or SMS, so the dashboard runs only those whose class plays audio,
+  and checks that again right before each test.
+- SNMP interface counters refresh about every 15 seconds. Rates are measured
+  from one refresh to another.
+- Listening to the microphone needs a licence on the appliance
+  (`nbAudioListeningwCamera_Feature`).
 - A missing sensor is reported with `isnull="yes"`.
 - After a 32-minute clock correction, the web server of the test unit began
   resetting every connection until it was power-cycled. The cause is not
@@ -40,7 +47,7 @@
   rejected login, nothing is sent for 5 minutes, to avoid an account lockout.
 - The appliance's self-signed certificate is pinned by SHA-256 fingerprint,
   checked before the login is sent.
-- The dashboard always uses HTTPS and a login. The only thing it can change is
-  `dashboard.conf`; connection settings and passwords are in another file that
+- The dashboard always uses HTTPS and a login. The only file it can
+  change is `dashboard.conf`; connection settings and passwords are in another file that
   it never returns.
 - Saving is refused if the file changed since the page loaded it.

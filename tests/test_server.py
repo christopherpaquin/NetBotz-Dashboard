@@ -1,4 +1,5 @@
 import base64
+import dataclasses
 import json
 import ssl
 import threading
@@ -53,13 +54,24 @@ def site(appliance, cert, tmp_path, monkeypatch):
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
+    get.app = server.RequestHandlerClass.app
     yield get, collector, tmp_path
     server.shutdown()
     server.server_close()
 
 
-PRIVATE = ["/", "/app.js", "/style.css", "/api/status", "/api/history?sensor=x", "/api/motion",
-           "/camera/nbOwlEnc_0_CAMERA.jpg", "/snapshots/1-a.jpg", "/nothing"]  # fmt: skip
+PRIVATE = [
+    "/",
+    "/app.js",
+    "/style.css",
+    "/icon.svg",
+    "/api/status",
+    "/api/history?sensor=x",
+    "/api/motion",
+    "/camera/nbOwlEnc_0_CAMERA.jpg",
+    "/snapshots/1-a.jpg",
+    "/nothing",
+]
 
 
 @pytest.mark.parametrize("path", PRIVATE)
@@ -70,7 +82,7 @@ def test_everything_needs_the_login(site, path, login):
 
 def test_pages_and_data(site):
     get, _, folder = site
-    for path in PRIVATE[:3]:
+    for path in PRIVATE[:4]:
         assert get(path)[0] == 200
     status = json.loads(get("/api/status")[1])
     assert status["sensors"][0]["value"] == 1 and status["cameras"][0]["label"] == "Camera Pod"
@@ -119,9 +131,9 @@ def test_setup_fills_blanks_once_and_keeps_edits(appliance, tmp_path):
     assert appliance.requests == []
 
 
-def put(path, body, login="me:pw", kind="application/json"):
+def put(path, body, login="me:pw", kind="application/json", method="PUT"):
     request = urllib.request.Request(
-        "https://127.0.0.1:8459" + path, data=json.dumps(body).encode(), method="PUT"
+        "https://127.0.0.1:8459" + path, data=json.dumps(body).encode(), method=method
     )
     request.add_header("Content-Type", kind)
     if login:
@@ -158,3 +170,25 @@ def test_export_and_stats(site):
     assert lines[0] == "time_utc,value" and lines[1].endswith(",0.0") and len(lines) == 3
     history = json.loads(get(f"/api/history?{url}")[1])
     assert [v for _, v in history["points"]] == [0, 1] and history["truncated"] is False
+
+
+def test_speaker_test(site, appliance):
+    good = {"sound": "beep"}
+    path = "/api/speaker-test"
+    assert put(path, good, login=None, method="POST")[0] == 401
+    assert put(path, good, kind="text/plain", method="POST")[0] == 415
+    assert put(path, {"sound": "mail"}, method="POST")[0] == 409
+    assert put(path, good, method="PUT")[0] == 404
+    assert not any("testalertact" in r for r in appliance.requests)
+    code, body = put(path, good, method="POST")
+    assert code == 200 and body["tests"][0]["label"] == "beep label"
+    assert put(path, good, method="POST")[0] == 409
+    assert sum("testalertact" in r for r in appliance.requests) == 1
+
+
+def test_speaker_test_can_be_turned_off(site, appliance):
+    app = site[0].app
+    app.config = dataclasses.replace(app.config, speaker_test=False)
+    assert app.status()["speaker"]["sounds"] == []
+    assert put("/api/speaker-test", {"sound": "beep"}, method="POST")[0] == 403
+    assert not any("testalertact" in r for r in appliance.requests)
