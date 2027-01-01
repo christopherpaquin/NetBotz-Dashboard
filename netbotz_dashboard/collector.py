@@ -1,0 +1,134 @@
+"""Background polling of the appliance."""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from .client import ApplianceError, AuthError, Camera, Client, Reading
+from .store import Store
+
+log = logging.getLogger(__name__)
+DAY_MS = 86_400_000
+OVERLAP_MS = 60_000
+CLOCK_STEP_MS = 2_000
+SNAPSHOT_MAX_AGE_MS = 30_000
+SNAPSHOT_RES = "640x480"
+
+
+class Collector:
+    def __init__(
+        self,
+        client: Client,
+        store: Store,
+        snapshot_dir: Path,
+        *,
+        poll_seconds: int = 5,
+        sample_days: int = 365,
+        snapshot_days: int = 30,
+        snapshot_max: int = 1000,
+        now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
+    ) -> None:
+        self._client, self._store, self._dir = client, store, snapshot_dir
+        self._poll_seconds = poll_seconds
+        self._retention = (sample_days, snapshot_days, snapshot_max)
+        self._now = now_ms
+        self._stop = threading.Event()
+        self._offset: int | None = None
+        self._pruned = 0
+        self.cameras: list[Camera] = []
+        self.error: str | None = "starting"
+        self.last_ok: int | None = None
+
+    def status(self) -> dict[str, Any]:
+        fresh = self.last_ok is not None and (
+            self._now() - self.last_ok < max(30_000, self._poll_seconds * 4000)
+        )
+        return {
+            "ok": self.error is None and fresh,
+            "error": self.error,
+            "last_ok": self.last_ok,
+            "clock_offset_ms": self._offset,
+        }
+
+    def _read(self, since: int) -> tuple[Reading, int, int]:
+        """Read history since a real time; returns (reading, offset, real now)."""
+        guess = self._offset or 0
+        before = self._now()
+        # The appliance accepts an end in the future, which covers clock drift.
+        reading = self._client.read(since + guess, before + guess + DAY_MS)
+        after = self._now()
+        return reading, reading.device_now - (before + after) // 2, after
+
+    def poll_once(self) -> None:
+        now = self._now()
+        last = self._store.last_poll()
+        since = now - DAY_MS if last is None else max(now - DAY_MS, last - OVERLAP_MS)
+        reading, offset, now = self._read(since)
+        if self._offset is None or abs(offset - self._offset) > CLOCK_STEP_MS:
+            # The range was asked for with the wrong clock, so ask once more.
+            log.info("appliance clock offset is %.1f s", offset / 1000)
+            self._offset = offset
+            reading, offset, now = self._read(since)
+        self._offset = offset
+        started = self._store.record(reading.sensors, reading.alerting, offset, now)
+        enclosure = {s.id: s.enclosure for s in reading.sensors}
+        if not self.cameras:
+            self.cameras = self._client.cameras()
+        for sensor, event_ms in started:
+            if self._now() - event_ms <= SNAPSHOT_MAX_AGE_MS:
+                self._snapshot(sensor, enclosure.get(sensor, ""), event_ms)
+        if now - self._pruned > 3_600_000:
+            self._prune(now)
+
+    def _snapshot(self, sensor: str, enclosure: str, event_ms: int) -> None:
+        """Best effort: the picture is from when motion was noticed, which can
+        be a few seconds after it started."""
+        camera = next((c for c in self.cameras if c.enclosure == enclosure), None)
+        if camera is None:
+            return
+        taken = self._now()
+        name = f"{event_ms}-{camera.id}.jpg"
+        try:
+            res = SNAPSHOT_RES if SNAPSHOT_RES in camera.resolutions else camera.resolutions[0]
+            image = self._client.frame(camera.id, res, max_age=0)
+            temporary = self._dir / f".{name}.tmp"
+            temporary.write_bytes(image)
+            os.replace(temporary, self._dir / name)
+        except (ApplianceError, OSError) as exc:
+            log.warning("motion snapshot failed: %s", exc)
+            self._store.add_snapshot(sensor, event_ms, taken, None, str(exc))
+            return
+        self._store.add_snapshot(sensor, event_ms, taken, name, None)
+
+    def _prune(self, now: int) -> None:
+        samples, snapshots, keep = self._retention
+        for name in self._store.prune(now - samples * DAY_MS, now - snapshots * DAY_MS, keep):
+            (self._dir / name).unlink(missing_ok=True)
+        self._pruned = now
+
+    def run(self) -> None:
+        delay = float(self._poll_seconds)
+        while not self._stop.is_set():
+            try:
+                self.poll_once()
+                self.error, self.last_ok = None, self._now()
+                delay = float(self._poll_seconds)
+            except AuthError as exc:
+                self.error, delay = str(exc), 60.0
+                log.error("%s", exc)
+            except ApplianceError as exc:
+                self.error, delay = str(exc), min(60.0, max(5.0, delay * 2))
+                log.warning("%s (retry in %.0f s)", exc, delay)
+            except Exception:
+                self.error, delay = "internal error; see the service log", 60.0
+                log.exception("poll failed")
+            self._stop.wait(delay)
+
+    def stop(self) -> None:
+        self._stop.set()

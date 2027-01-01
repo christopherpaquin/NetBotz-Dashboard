@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetBotz</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="title">NetBotz</h1>
+  <p id="health" role="status">Connecting…</p>
+  <div class="row">
+    <label id="hours-label">Show <select id="hours">
+      <option value="1">last hour</option><option value="8">last 8 hours</option>
+      <option value="24" selected>last 24 hours</option><option value="168">last 7 days</option>
+      <option value="720">last 30 days</option><option value="8760">last year</option>
+    </select></label>
+    <button id="edit">Edit</button>
+    <span id="edit-bar" class="row" hidden>
+      <button id="add">Add widget</button><button id="options">Settings</button>
+      <button id="reset">Automatic layout</button><button id="cancel">Cancel</button><button id="save" class="primary">Save for everyone</button>
+    </span>
+  </div>
+</header>
+<p id="notice" class="notice" role="alert" hidden></p>
+<p id="edit-help" class="notice" hidden></p>
+<main id="grid"></main>
+
+<dialog id="picker"><form method="dialog"><button>Close</button></form><h2>Add widget</h2>
+  <p>Modules marked “sample” show made-up data, so you can plan for sensors you do not have yet.</p><div id="picker-list"></div></dialog>
+
+<dialog id="settings"><h2>Settings for everyone</h2>
+  <form id="settings-form" method="dialog">
+    <label>Title <input name="title" maxlength="80" required></label>
+    <label>Temperature <select name="temperature"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label>
+    <label>Clock <select name="time_format"><option value="24h">24-hour</option><option value="12h">12-hour</option></select></label>
+    <label>Date <select name="date_format"><option value="ymd">2027-01-31</option><option value="mdy">01/31/2027</option><option value="dmy">31/01/2027</option></select></label>
+    <label>Time zone <input name="time_zone" list="zones" required><datalist id="zones"></datalist></label>
+    <label>Theme <select name="theme"><option value="auto">Same as device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+    <label>Rotate camera <select name="rotate"><option value="0">No</option><option value="90">90° right</option><option value="180">Upside down</option><option value="270">90° left</option></select></label>
+    <label>Mirror camera <select name="flip"><option value="none">No</option><option value="horizontal">Left to right</option><option value="vertical">Top to bottom</option></select></label>
+    <label>Seconds between pictures <input name="refresh" type="number" min="1" max="60" required></label>
+    <p>Changes preview right away. Press “Save for everyone” to keep them.</p>
+    <button>Done</button>
+  </form></dialog>
+
+<dialog id="detail"><form method="dialog"><button>Close</button></form><h2 id="detail-title"></h2>
+  <div class="row" id="detail-ranges"></div><p id="detail-range"></p><div id="detail-body"></div></dialog>
+
+<dialog id="viewer"><form method="dialog"><button>Close</button></form><p id="viewer-text"></p><div class="frame"><img id="viewer-image" alt="Motion snapshot"></div></dialog>
+<script src="app.js"></script>
+</body>
+</html>

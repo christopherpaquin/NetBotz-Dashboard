@@ -1,0 +1,13 @@
+[Unit]
+Description=NetBotz dashboard
+
+[Service]
+WorkingDirectory=%h/.local/lib/netbotz-dashboard
+ExecStart=/usr/bin/env python3 -m netbotz_dashboard --config %E/netbotz-dashboard/config.env
+Restart=always
+RestartSec=10
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

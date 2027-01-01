@@ -1,0 +1,203 @@
+"""The shared, hand-editable display settings (dashboard.conf).
+
+Saving edits the file line by line, so comments and ordering survive.
+"""
+
+from __future__ import annotations
+
+import configparser
+import hashlib
+import os
+import re
+import threading
+import time
+import zoneinfo
+from pathlib import Path
+from typing import Any
+
+CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
+    ("display", "temperature"): ("C", "F"),
+    ("display", "time_format"): ("24h", "12h"),
+    ("display", "date_format"): ("ymd", "mdy", "dmy"),
+    ("display", "theme"): ("auto", "light", "dark"),
+    ("camera", "rotate"): ("0", "90", "180", "270"),
+    ("camera", "flip"): ("none", "horizontal", "vertical"),
+}
+WIDGET_RE = re.compile(r"(camera|status|motion|(value|chart|sample):[A-Za-z0-9_.\-]{1,128})")
+SECTIONS = ("display", "camera", "layout")
+COLUMNS, MAX_ROW, MAX_HEIGHT, MAX_WIDGETS = 12, 500, 40, 200
+BACKUPS = 10
+
+
+class SettingsError(ValueError):
+    """The settings are not valid."""
+
+
+class Conflict(Exception):
+    """Someone else changed the settings first."""
+
+
+def validate(data: Any) -> dict[str, dict[str, Any]]:
+    """Check settings from the file or the web page; fills in defaults."""
+    if not isinstance(data, dict) or not set(data) <= set(SECTIONS):
+        raise SettingsError("unknown section")
+    sections = {name: data.get(name, {}) for name in SECTIONS}
+    if not all(isinstance(s, dict) for s in sections.values()):
+        raise SettingsError("malformed section")
+    known = {"display": {"title", "time_zone"}, "camera": {"refresh"}}
+    clean: dict[str, dict[str, Any]] = {"display": {}, "camera": {}, "layout": {}}
+    for section, extra in known.items():
+        allowed = extra | {k for s, k in CHOICES if s == section}
+        for key in sections[section]:
+            if key not in allowed:
+                raise SettingsError(f"[{section}] has an unknown setting: {str(key)[:40]}")
+    for (section, key), options in CHOICES.items():
+        value = str(sections[section].get(key, options[0]))
+        if value not in options:
+            raise SettingsError(f"{key} must be one of: {', '.join(options)}")
+        clean[section][key] = value
+    title = str(sections["display"].get("title") or "NetBotz").strip()
+    if not title.isprintable() or not 1 <= len(title) <= 80:
+        raise SettingsError("title must be 1 to 80 characters on one line")
+    clean["display"]["title"] = title
+    zone = str(sections["display"].get("time_zone") or "browser")
+    if zone != "browser":
+        try:
+            zoneinfo.ZoneInfo(zone)
+        except (ValueError, OSError, zoneinfo.ZoneInfoNotFoundError):
+            raise SettingsError(f"unknown time zone: {zone[:60]}") from None
+    clean["display"]["time_zone"] = zone
+    refresh = str(sections["camera"].get("refresh", 1))
+    if not re.fullmatch(r"[0-9]{1,2}", refresh) or not 1 <= int(refresh) <= 60:
+        raise SettingsError("refresh must be 1 to 60 seconds")
+    clean["camera"]["refresh"] = int(refresh)
+
+    if len(sections["layout"]) > MAX_WIDGETS:
+        raise SettingsError("too many widgets")
+    for widget, place in sections["layout"].items():
+        if not WIDGET_RE.fullmatch(str(widget)):
+            raise SettingsError(f"unknown widget: {str(widget)[:60]}")
+        numbers = place.split() if isinstance(place, str) else place
+        if (
+            not isinstance(numbers, list)
+            or len(numbers) != 4
+            or not all(re.fullmatch(r"[0-9]{1,3}", str(n)) for n in numbers)
+        ):
+            raise SettingsError(f"{widget} needs four numbers: column row width height")
+        column, row, width, height = (int(n) for n in numbers)
+        if not (
+            1 <= column
+            and 1 <= width
+            and column + width - 1 <= COLUMNS
+            and 1 <= row <= MAX_ROW
+            and 1 <= height <= MAX_HEIGHT
+        ):
+            raise SettingsError(f"{widget} does not fit the {COLUMNS}-column page")
+        clean["layout"][widget] = [column, row, width, height]
+    return clean
+
+
+def parse(text: str) -> dict[str, dict[str, Any]]:
+    parser = configparser.ConfigParser(
+        interpolation=None, delimiters=("=",), comment_prefixes=("#",), default_section="\0"
+    )
+    parser.optionxform = str  # type: ignore[assignment,method-assign]
+    try:
+        parser.read_string(text)
+    except configparser.Error as exc:
+        raise SettingsError(str(exc).replace("\n", " ")) from exc
+    return validate({name: dict(parser[name]) for name in parser.sections()})
+
+
+def update_text(text: str, settings: dict[str, dict[str, Any]]) -> str:
+    """Rewrite only the values that changed, keeping everything else."""
+    wanted = {
+        section: {
+            key: " ".join(map(str, value)) if isinstance(value, list) else str(value)
+            for key, value in values.items()
+        }
+        for section, values in settings.items()
+    }
+    output: list[str] = []
+    section = ""
+
+    def finish() -> None:
+        """Add this section's remaining settings after its last used line."""
+        end = len(output)
+        while end and not output[end - 1].strip():
+            end -= 1
+        output[end:end] = [f"{k} = {v}" for k, v in wanted.pop(section, {}).items()]
+
+    for line in text.splitlines():
+        header = re.fullmatch(r"\s*\[(.+)\]\s*", line)
+        if header:
+            finish()
+            section = header[1]
+        elif "=" in line and not line.lstrip().startswith("#") and section in settings:
+            key = line.partition("=")[0].strip()
+            if key not in wanted.get(section, {}):
+                continue  # a widget that was removed
+            value = wanted[section].pop(key)
+            if line.partition("=")[2].strip() != value:
+                line = f"{key} = {value}"
+        output.append(line)
+    finish()
+    for name, values in wanted.items():
+        output += ["", f"[{name}]"] + [f"{k} = {v}" for k, v in values.items()]
+    return "\n".join(output) + "\n"
+
+
+class Settings:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._lock = threading.Lock()
+        self._good: dict[str, dict[str, Any]] = validate({})
+
+    def _read(self) -> tuple[str, str]:
+        try:
+            text = self._path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            text = ""
+        return text, hashlib.sha256(text.encode()).hexdigest()[:16]
+
+    def current(self) -> dict[str, Any]:
+        """Settings plus `version`. A broken hand edit keeps the last good
+        settings in use and is reported in `error`."""
+        with self._lock:
+            error = None
+            try:
+                text, version = self._read()
+                self._good = parse(text)
+            except (SettingsError, OSError, UnicodeDecodeError) as exc:
+                error = f"dashboard.conf: {exc}"
+                version = "invalid"
+            return {**self._good, "version": version, "error": error}
+
+    def save(self, data: Any, version: str) -> None:
+        clean = validate(data)
+        with self._lock:
+            text, now = self._read()
+            if now != version:
+                raise Conflict("The settings were changed by someone else. Reload and try again.")
+            updated = update_text(text, clean)
+            if parse(updated) != clean:
+                raise SettingsError("could not update dashboard.conf safely; edit it by hand")
+            if updated == text:
+                return
+            if text:
+                stamp = time.strftime("%Y%m%d-%H%M%S")
+                backup = self._path.with_name(f"{self._path.name}.bak-{stamp}")
+                extra = 1
+                while backup.exists():
+                    backup = backup.with_name(f"{self._path.name}.bak-{stamp}-{extra}")
+                    extra += 1
+                backup.write_text(text, encoding="utf-8")
+            temporary = self._path.with_name(f".{self._path.name}.tmp")
+            temporary.write_text(updated, encoding="utf-8")
+            os.replace(temporary, self._path)
+            old = sorted(
+                self._path.parent.glob(f"{self._path.name}.bak-*"),
+                key=lambda p: p.stat().st_mtime_ns,
+            )
+            for path in old[:-BACKUPS]:
+                path.unlink(missing_ok=True)
