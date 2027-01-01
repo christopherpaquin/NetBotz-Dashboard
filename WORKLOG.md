@@ -29,3 +29,9 @@
 **Decision:** A [messages] section separate from [levels]. Alerts that are off are still evaluated, shown, and logged.
 **Why:** Silencing a sensor should not mean deleting its limits and setting them again later.
 **Progress:** done
+
+## 2027-01-01 14:48
+**Task:** Document how to query the appliance.
+**Decision:** A standalone guide with runnable examples, each one run against a real unit. Changing settings is listed as not documented rather than guessed.
+**Why:** The interface is undocumented elsewhere, and the guide should help people who do not use this dashboard.
+**Progress:** done

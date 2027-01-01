@@ -67,7 +67,9 @@ This project is not affiliated with APC or Schneider Electric.
                          history.sqlite3, snapshots/, dashboard.conf
 ```
 
-More detail is in [docs/requirements.md](docs/requirements.md).
+- [How to query a NetBotz](docs/appliance-api.md) explains the appliance's
+  undocumented web interface, with examples to use in your own scripts.
+- [Requirements and design](docs/requirements.md) explains this program.
 
 ---
 

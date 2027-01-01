@@ -13,27 +13,9 @@
 - Derived from observed traffic of the appliance's own web page. Advanced View
   must not be decompiled: its licence forbids it.
 
-## Appliance interface, as observed on a Rack Monitor 450, firmware 4.6.4
+## Appliance interface
 
-- `GET /xmlQuery.priv?QUERY=<variable-query>` with HTTP Basic login.
-- `inchistrange="START:END"` returns one timestamped entry per *change*, newest
-  first. Both ends are inclusive, an end in the future is accepted, and the
-  last entry before the range is included.
-- The document's `now` is the appliance's clock. When that clock is corrected,
-  the appliance shifts its stored history with it, so an entry's age stays
-  right but its timestamp changes.
-- `GET /images/CAMERA/WIDTHxHEIGHT/campic.jpg` returns a still.
-- `GET /testalertact?ACT_ID=ID` runs an alert action as a test. Actions can also
-  send e-mail or SMS, so the dashboard runs only those whose class plays audio,
-  and checks that again right before each test.
-- SNMP interface counters refresh about every 15 seconds. Rates are measured
-  from one refresh to another.
-- Listening to the microphone needs a licence on the appliance
-  (`nbAudioListeningwCamera_Feature`).
-- A missing sensor is reported with `isnull="yes"`.
-- After a 32-minute clock correction, the web server of the test unit began
-  resetting every connection until it was power-cycled. The cause is not
-  confirmed.
+See [How to query a NetBotz](appliance-api.md).
 
 ## Design
 
