@@ -47,3 +47,9 @@
 **Decision:** One database and settings file per unit instead of a device column in shared tables. One page per unit plus an overview, as the owner chose.
 **Why:** The existing history needs no conversion, and units cannot affect each other. The README now answers what people ask, such as how to change the password and whether reinstalling deletes data.
 **Progress:** Tested with one real and one simulated unit.
+
+## 2027-01-01 17:06
+**Task:** Change settings of the appliance, and support Red Hat systems.
+**Decision:** A second password; time servers, DNS, and location only; network shown but not editable. The installer names missing packages and runs apt or dnf only after a yes.
+**Why:** SNMP and mail passwords read back blank, so writing those settings could erase them. A wrong network address cannot be undone from here.
+**Progress:** Each of the three was changed and restored on a real unit. Installed on AlmaLinux 9 with SELinux enforcing in a VM, without denials.

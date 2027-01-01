@@ -27,6 +27,9 @@ CREATE TABLE IF NOT EXISTS alert (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER NOT NULL, sensor TEXT NOT NULL,
   label TEXT NOT NULL, level INTEGER NOT NULL, text TEXT NOT NULL,
   sent INTEGER NOT NULL, error TEXT);
+CREATE TABLE IF NOT EXISTS config_change (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER NOT NULL, section TEXT NOT NULL,
+  before TEXT NOT NULL, wanted TEXT NOT NULL, after TEXT, outcome TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 """
 
@@ -227,6 +230,31 @@ class Store:
             rows = self._db.execute("SELECT * FROM alert ORDER BY id DESC LIMIT ?", (limit,))
             return [dict(r) for r in rows.fetchall()]
 
+    def begin_config_change(self, ms: int, section: str, before: str, wanted: str) -> int:
+        with self._lock, self._db:
+            cursor = self._db.execute(
+                "INSERT INTO config_change (ms, section, before, wanted, outcome)"
+                " VALUES (?,?,?,?,'unknown')",
+                (ms, section, before, wanted),
+            )
+        return int(cursor.lastrowid or 0)
+
+    def end_config_change(self, number: int, outcome: str, after: str | None) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE config_change SET outcome=?, after=? WHERE id=?", (outcome, after, number)
+            )
+
+    def config_changes(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM config_change ORDER BY id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        decode = ("before", "wanted", "after")
+        return [
+            {k: json.loads(r[k]) if k in decode and r[k] else r[k] for k in r.keys()} for r in rows
+        ]
+
     def add_sound_test(self, ms: int, label: str) -> None:
         with self._lock, self._db:
             self._db.execute("INSERT OR REPLACE INTO sound_test VALUES (?,?)", (ms, label))
@@ -260,6 +288,7 @@ class Store:
                 (samples_before, samples_before),
             )
             self._db.execute("DELETE FROM alert WHERE ms<?", (samples_before,))
+            self._db.execute("DELETE FROM config_change WHERE ms<?", (samples_before,))
             rows = self._db.execute(
                 "SELECT sensor, event_ms, file FROM snapshot WHERE event_ms<? OR event_ms NOT IN"
                 " (SELECT event_ms FROM snapshot ORDER BY event_ms DESC LIMIT ?)",

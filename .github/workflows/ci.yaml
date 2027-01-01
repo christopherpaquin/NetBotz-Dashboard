@@ -28,3 +28,17 @@ jobs:
           python-version: "3.13"
       - run: pip install pre-commit
       - run: pre-commit run --all-files
+  red_hat_family:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["almalinux:9.6", "fedora:43"]
+    container: ${{ matrix.image }}
+    steps:
+      - run: dnf install -y python3-pip openssl
+      - uses: actions/checkout@v7
+      - run: pip3 install pytest
+      - run: python3 -m pytest
+      # The installer's own way to find what it needs, on a real system.
+      - run: bash -c '. ./lib.sh && find_python && install_command /etc/os-release python openssl | grep dnf'

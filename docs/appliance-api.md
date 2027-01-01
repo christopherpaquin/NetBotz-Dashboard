@@ -209,9 +209,9 @@ Network counters refresh only about every 15 seconds.
 
 ## ✏️ Changing settings
 
-This dashboard does not change settings. These requests are what Advanced View
-sends, and we repeated both with our own code. We tried only the time servers
-and the location notes.
+These requests are what Advanced View sends. We repeated them with our own code
+for the time servers, DNS, and location, and the dashboard now uses them for
+those.
 
 ⚠️ **A wrong value can cut the appliance off from your network.** Before you
 change anything, save the old answer, and have a way to reach the unit.
@@ -257,6 +257,10 @@ look for `result="general-error"`, then query the value again to be sure:
   <variable-write-result op="transaction" />
 </variable-write-results>
 ```
+
+DNS works the same way, with the variable `nbDNS` and the class `nbDNSSettings`.
+`nbDNS_status` then shows what is in use. In `nbLocationData`, leave a field out to
+clear it.
 
 Fields of type `password-val` come back blank when read. We have not tested what
 sending a blank one does, so it may erase the password.

@@ -14,6 +14,9 @@ the service.
   --remove-device ID  Stop watching a NetBotz. Its history and page layout stay,
                       and come back if you add the same ID again.
   --set-password      Change the password of the dashboard's web page.
+  --set-admin-password
+                      Set the second password, which allows changing settings in
+                      the NetBotz itself from the web page.
   --trust-new-certificate[=ID]
                       Accept the current certificate of the first NetBotz, or of
                       the one named. Only if you changed it yourself.
@@ -40,7 +43,7 @@ while [[ $# -gt 0 ]]; do
       device="${2:-empty ID}"
       shift
       ;;
-    --set-password) action=set-password ;;
+    --set-password | --set-admin-password) action="${1#--}" ;;
     --trust-new-certificate) trust=main ;;
     --trust-new-certificate=*) trust="${1#*=}" ;;
     -h | --help)
@@ -70,11 +73,31 @@ unit_dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 env_file="$repo/.env"
 
 [[ $EUID -ne 0 ]] || die "run this as your normal user, not root" 2
-for tool in python3 openssl systemctl; do
-  command -v "$tool" > /dev/null || die "$tool is required" 3
-done
-python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' || die "Python 3.9 or newer is required" 3
-systemctl --user show-environment > /dev/null 2>&1 || die "no systemd user session is available" 3
+# shellcheck source=lib.sh
+. "$repo/lib.sh"
+
+missing() {
+  find_python > /dev/null || echo python
+  command -v openssl > /dev/null || echo openssl
+}
+mapfile -t needed < <(missing)
+if [[ ${#needed[@]} -gt 0 ]]; then
+  echo "This needs Python 3.9 or newer and OpenSSL. Missing: ${needed[*]}" >&2
+  if ! fix="$(install_command /etc/os-release "${needed[@]}")"; then
+    die "install the missing programs with your system's package manager, then run this again" 3
+  fi
+  echo "To install what is missing: $fix" >&2
+  answer=n
+  [[ ! -t 0 ]] || read -rp "Run that now? [y/N] " answer
+  [[ "$answer" =~ ^[Yy] ]] || die "run that command, then run this again" 3
+  $fix || die "that did not work" 3
+fi
+python="$(find_python)" || die "Python 3.9 or newer is still missing" 3
+command -v openssl > /dev/null || die "OpenSSL is still missing" 3
+command -v systemctl > /dev/null || die "systemd is required" 3
+if ! systemctl --user show-environment > /dev/null 2>&1; then
+  die "your user has no systemd session. Log in directly or with ssh as $USER, not with su or sudo, and run this again" 3
+fi
 
 umask 077
 mkdir -p "$config_dir" "$unit_dir" "$HOME/.local/lib"
@@ -85,10 +108,10 @@ ask=()
 [[ -t 0 ]] && ask=(--ask)
 cd "$repo"
 
-setup() { python3 -m netbotz_dashboard.setup_env "$@" "${ask[@]}"; }
+setup() { "$python" -m netbotz_dashboard.setup_env "$@" "${ask[@]}"; }
 trusted() { [[ "$trust" != "$1" ]] || echo --trust-new-certificate; }
 
-[[ "$action" != set-password ]] || python3 -m netbotz_dashboard.setup_env "$env_file" --set-password
+[[ "$action" != set-*password ]] || "$python" -m netbotz_dashboard.setup_env "$env_file" "--$action"
 case "$action" in
   add-device)
     [[ ! -e "devices/$device.env" ]] || die "$device exists already: edit devices/$device.env"
@@ -116,7 +139,7 @@ done
 setup "$env_file" "$config_dir" $(trusted main)
 
 setting() {
-  python3 - "$env_file" "$1" << 'EOF'
+  "$python" - "$env_file" "$1" << 'EOF'
 import sys
 from pathlib import Path
 from netbotz_dashboard.config import parse_env
@@ -147,23 +170,36 @@ for file in devices/*.env; do
   [[ ! -e "$file" ]] || install -m 600 "$file" "$config_dir/devices/"
 done
 [[ -e "$config_dir/dashboard.conf" ]] || install -m 600 dashboard.conf-example "$config_dir/dashboard.conf"
-install -m 644 systemd/netbotz-dashboard.service "$unit_dir/$name.service"
+sed "s|@PYTHON@|$python|" systemd/netbotz-dashboard.service > "$unit_dir/$name.service"
+chmod 644 "$unit_dir/$name.service"
 
 systemctl --user stop "$name.service" 2> /dev/null || true
 rm -rf "$app_dir"
 mv "$staging" "$app_dir"
 trap - EXIT
+# With SELinux, files that were moved keep the label of where they came from.
+if command -v selinuxenabled > /dev/null && selinuxenabled && command -v restorecon > /dev/null; then
+  restorecon -R "$app_dir" "$config_dir" "$unit_dir/$name.service" ||
+    echo "WARNING: could not set SELinux labels; if the service fails, look at: sudo ausearch -m avc -ts recent" >&2
+fi
 systemctl --user daemon-reload
 systemctl --user enable --quiet "$name.service"
 systemctl --user restart "$name.service"
 
 if ! "$repo/healthcheck.sh" --wait 60; then
-  die "installed, but not healthy. See: journalctl --user -u $name -n 50"
+  die "installed, but not healthy. See: systemctl --user status $name, and the README for the log"
 fi
 echo
 echo "Dashboard: https://$bind:$port"
 echo "Display settings: $config_dir/dashboard.conf"
 echo "Login:     DASHBOARD_USER and DASHBOARD_PASSWORD in $env_file"
+if systemctl is-active --quiet firewalld 2> /dev/null; then
+  echo "NOTE: to open it from other computers, allow it in the firewall:"
+  echo "  sudo firewall-cmd --permanent --add-port=$port/tcp && sudo firewall-cmd --reload"
+elif grep -qs '^ENABLED=yes' /etc/ufw/ufw.conf; then
+  echo "NOTE: to open it from other computers, allow it in the firewall:"
+  echo "  sudo ufw allow $port/tcp"
+fi
 if [[ "$(loginctl show-user "$USER" -p Linger --value 2> /dev/null)" != yes ]]; then
   echo "NOTE: to keep it running after you log out: sudo loginctl enable-linger $USER"
 fi

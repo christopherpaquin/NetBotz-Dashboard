@@ -77,6 +77,7 @@ def two(cert, tmp_path, monkeypatch):
         except ValueError:
             return code, raw
 
+    call.site = pages
     yield call, fakes, units, conf
     server.shutdown()
     for closing in (server, *(f.server for f in fakes)):
@@ -258,3 +259,15 @@ def test_set_password(tmp_path, monkeypatch, capsys):
     set_password(env)
     generated = env.read_text().split("PASSWORD=")[1].split()[0]
     assert len(generated) >= 20 and generated not in capsys.readouterr().out
+
+
+def test_admin_password_must_be_different(two, tmp_path, monkeypatch):
+    conf = two[3] / "config.env"
+    text = conf.read_text().replace("DASHBOARD_PASSWORD=pw", "DASHBOARD_PASSWORD=same password")
+    for admin, fine in (("same password", False), ("short", False), ("another one", True)):
+        conf.write_text(f"{text}ADMIN_PASSWORD={admin}\n")
+        if fine:
+            assert load(conf).admin_password == admin
+        else:
+            with pytest.raises(ConfigError, match="ADMIN_PASSWORD"):
+                load(conf)

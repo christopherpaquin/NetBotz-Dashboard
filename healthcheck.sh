@@ -35,7 +35,13 @@ config="${XDG_CONFIG_HOME:-$HOME/.config}/netbotz-dashboard/config.env"
   exit 1
 }
 
-python3 - "$config" "$wait_seconds" << 'EOF'
+# shellcheck source=lib.sh
+. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+python="$(find_python)" || {
+  echo "ERROR: Python 3.9 or newer is required" >&2
+  exit 3
+}
+"$python" - "$config" "$wait_seconds" << 'EOF'
 import json, ssl, sys, time, urllib.error, urllib.request
 env = dict(l.strip().split("=", 1) for l in open(sys.argv[1]) if "=" in l and l[0] != "#")
 host = {"0.0.0.0": "127.0.0.1"}.get(env["DASHBOARD_BIND"], env["DASHBOARD_BIND"])

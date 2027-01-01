@@ -11,6 +11,7 @@ import io
 import json
 import logging
 import re
+import sqlite3
 import ssl
 import threading
 import time
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from .alerts import DeliveryError, Sender
+from .appliance_config import AdminDenied, AdminGate, ApplianceConfig, ConfigRefused, Stale
 from .client import ApplianceError, Client
 from .collector import Collector
 from .config import OVERVIEW, Config, Device
@@ -62,6 +64,7 @@ class App:
         self.device, self.client = device, client
         self.store, self.collector = store, collector
         self.settings, self.sender = settings, sender
+        self.appliance = ApplianceConfig(client, store)
         self._test_lock = threading.Lock()
         self._tested = 0.0
         self.snapshot_dir = device.data_dir / "snapshots"
@@ -197,6 +200,7 @@ class Site:
 
     def __init__(self, config: Config, apps: list[App], overview: PageSettings) -> None:
         self.config = config
+        self.gate = AdminGate(config.admin_password)
         self.apps = {a.device.id: a for a in apps}
         self.overview = Overview(self.apps, overview) if len(apps) > 1 else None
         # Lets open pages notice an update and reload themselves.
@@ -224,7 +228,7 @@ class Site:
 
     def status(self, page: App | Overview) -> dict[str, Any]:
         units = [a.summary() for a in self.apps.values()] if self.overview else []
-        return {**page.status(), "build": self.build, "units": units}
+        return {**page.status(), "build": self.build, "units": units, "config": self.gate.enabled}
 
     def health(self) -> dict[str, Any]:
         answering = sum(a.collector.status()["ok"] for a in self.apps.values())
@@ -276,7 +280,14 @@ class Handler(BaseHTTPRequestHandler):
         self._change({"/api/settings": self._save})
 
     def do_POST(self) -> None:
-        self._change({"/api/speaker-test": self._play, "/api/alert-test": self._test_alert})
+        self._change(
+            {
+                "/api/speaker-test": self._play,
+                "/api/alert-test": self._test_alert,
+                "/api/config/read": self._read_config,
+                "/api/config/save": self._save_config,
+            }
+        )
 
     def _change(self, actions: dict[str, Callable[[Any, dict[str, Any]], None]]) -> None:
         try:
@@ -344,6 +355,36 @@ class Handler(BaseHTTPRequestHandler):
         except DeliveryError as exc:
             return self._json({"error": str(exc)}, 502)
         self._json({"ok": True})
+
+    def _admin(self, body: dict[str, Any]) -> bool:
+        try:
+            self.site.gate.check(body.get("password"))
+        except AdminDenied as exc:
+            log.warning("configuration refused for %s: %s", self.address_string(), exc)
+            time.sleep(1)
+            self._json({"error": str(exc)}, exc.status)
+            return False
+        return True
+
+    def _read_config(self, app: App, body: dict[str, Any]) -> None:
+        if self._admin(body):
+            self._json(app.appliance.read())
+
+    def _save_config(self, app: App, body: dict[str, Any]) -> None:
+        if not self._admin(body):
+            return
+        try:
+            result = app.appliance.save(
+                body.get("section"), body.get("version"), body.get("values")
+            )
+        except Stale as exc:
+            return self._json({"error": str(exc)}, 409)
+        except ConfigRefused as exc:
+            return self._json({"error": str(exc)}, 400)
+        except sqlite3.Error:
+            log.exception("could not log a configuration change")
+            return self._json({"error": "Not sent: the change could not be logged"}, 500)
+        self._json(result)
 
     def _save(self, app: App | Overview, body: dict[str, Any]) -> None:
         try:

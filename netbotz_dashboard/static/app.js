@@ -619,7 +619,7 @@ function position() {
 function render() {
   const auto = shown.display.title === "auto", p = state.product, plain = auto && !state.name;
   document.title = $("title").textContent = plain ? p.model || "NetBotz" : auto ? state.name : shown.display.title;
-  $("levels-open").hidden = onOverview(); $("shared-note").hidden = !state.units.length;
+  $("levels-open").hidden = $("config-open").hidden = onOverview(); $("shared-note").hidden = !state.units.length;
   $("model").textContent = plain ? p.name || "" : [p.model, p.name].filter(Boolean).join(", ");
   if (shown.display.theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = shown.display.theme;
   const keys = Object.keys(layout);
@@ -865,6 +865,78 @@ async function drawDetail() {
   } catch (e) { $("detail-body").replaceChildren(el("p", {}, `Could not load: ${e.message}`)); }
 }
 const csv = (id, query) => el("p", {}, el("a", { href: `api/export.csv?sensor=${encodeURIComponent(id)}&${query}`, download: "netbotz-history.csv" }, "Download this range as CSV"));
+
+// ---- Configuration of the NetBotz itself ----
+// The administrator password stays in this variable only, and is forgotten when
+// the dialog closes or after ten minutes.
+let admin = null, adminTimer;
+const post = (path, body) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
+const OUTCOMES = { confirmed: "Saved. The NetBotz confirmed the change.", "not confirmed": "Sent, but the NetBotz does not show the change yet. Reload in a minute to check.",
+  rejected: "The NetBotz refused this change.", unknown: "The connection broke after sending, so we do not know whether it was saved. Reload to check before trying again." };
+function forgetAdmin() { admin = null; clearTimeout(adminTimer); $("config-body").replaceChildren(); }
+$("config").addEventListener("close", forgetAdmin);
+$("config-open").onclick = () => { if (!state) return; $("config-title").textContent = `Configure ${$("title").textContent}`; askAdmin(); $("config").showModal(); };
+function askAdmin(message = "") {
+  if (!state.config) {
+    return $("config-body").replaceChildren(el("p", {}, "This changes settings in the NetBotz itself, so it needs its own password, which is not set yet."),
+      el("p", {}, "On the computer that runs the dashboard, run:"), el("pre", {}, "./install.sh --set-admin-password"));
+  }
+  const field = el("input", { type: "password", autocomplete: "off", ariaLabel: "Administrator password" }), say = el("p", { className: "say", role: "alert" }, message), go = el("button", { className: "primary" }, "Continue");
+  const form = el("form", {}, el("p", {}, "This changes settings in the NetBotz itself. Enter the administrator password."), el("div", { className: "row" }, field, go), say);
+  form.onsubmit = async (e) => {
+    e.preventDefault(); go.disabled = true; say.textContent = "Reading the settings…";
+    try { const data = await post("api/config/read", { password: field.value }); if (!$("config").open) return; admin = field.value; adminTimer = setTimeout(() => { forgetAdmin(); askAdmin("Ten minutes have passed. Please enter the password again."); }, 600000); showConfig(data); }
+    catch (x) { say.textContent = x.message; go.disabled = false; field.select(); }
+  };
+  $("config-body").replaceChildren(form); field.focus();
+}
+async function reloadConfig(name, message) {
+  try { const data = await post("api/config/read", { password: admin }); if (admin !== null) showConfig(data, name, message); }
+  catch (x) { if (admin !== null) $("config-body").prepend(el("p", { className: "say", role: "alert" }, `${message || ""} Could not reload: ${x.message}`)); }
+}
+const word = (v) => (v === true ? "On" : v === false ? "Off" : v || "(empty)");
+function showConfig(data, saved, message) {
+  const sections = Object.entries(data.sections).map(([name, s]) => configSection(name, s, name === saved ? message : ""));
+  const net = el("fieldset", {}, el("legend", {}, "Network"), ...data.network.map((n) => el("div", { className: "field" }, el("span", {}, n.label), el("span", {}, n.value || "–"))),
+    el("p", { className: "sub" }, "Shown only. A wrong address here could cut the NetBotz off, so change it in Advanced View."));
+  const titles = Object.fromEntries(Object.entries(data.sections).flatMap(([n, s]) => [[n, s.title], ...s.fields.map((f) => [`${n}.${f.key}`, f.label])]));
+  const log = data.changes.map((c) => el("tr", {}, el("td", {}, when(c.ms)), el("td", {}, titles[c.section] || c.section),
+    el("td", {}, ...Object.keys(c.wanted).filter((k) => c.wanted[k] !== c.before[k]).map((k) => el("div", {}, `${titles[`${c.section}.${k}`] || k}: `, el("span", { className: "old" }, word(c.before[k])), ` ${word(c.wanted[k])}`))), el("td", { className: "sub" }, c.outcome)));
+  $("config-body").replaceChildren(...sections, ...(data.network.length ? [net] : []),
+    el("details", {}, el("summary", {}, "Changes made from this dashboard"), log.length ? el("div", { className: "scroll" }, el("table", {}, el("tbody", {}, ...log))) : el("p", {}, "None yet.")));
+}
+function configSection(name, s, message) {
+  const box = el("fieldset", {}, el("legend", {}, s.title)), say = el("p", { className: "say", role: "status" }, message || "");
+  if (s.problem) { box.append(el("p", {}, `Cannot be changed here: ${s.problem}.`)); return box; }
+  const inputs = Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? el("input", { type: "checkbox", checked: s.values[f.key] }) : el("input", { type: "text", value: s.values[f.key], maxLength: 200, autocomplete: "off", spellcheck: false })]));
+  const now = () => Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? inputs[f.key].checked : inputs[f.key].value.trim()]));
+  const review = el("button", { type: "button" }, "Review changes");
+  const form = el("div", {}, ...s.fields.map((f) => el("label", { className: "field" }, f.label, inputs[f.key])), el("div", { className: "row" }, review));
+  box.append(form, say);
+  review.onclick = () => {
+    const values = now(), changed = s.fields.filter((f) => values[f.key] !== s.values[f.key]);
+    if (!changed.length) { say.textContent = "Nothing was changed."; return; }
+    say.textContent = "";
+    const off = state.appliance.clock_offset_ms, risky = name === "ntp" && values.enable && (off === null || Math.abs(off) > 60000);
+    const sure = el("input", { type: "checkbox" }), apply = el("button", { type: "button", className: "primary", disabled: risky }, "Save to the NetBotz"), back = el("button", { type: "button" }, "Back");
+    sure.onchange = () => { apply.disabled = !sure.checked; };
+    const list = el("div", {}, el("p", {}, "These settings will change:"), el("table", {}, el("tbody", {}, ...changed.map((f) => el("tr", {}, el("td", {}, f.label), el("td", { className: "old" }, word(s.values[f.key])), el("td", {}, word(values[f.key])))))),
+      ...(risky ? [el("label", { className: "field" }, `The clock of the NetBotz ${off === null ? "could not be checked" : `is off by ${Math.round(Math.abs(off) / 60000)} minutes`}. Correcting it by a lot has once made its web server hang until the power was turned off and on. Continue anyway`, sure)] : []),
+      el("div", { className: "row" }, apply, back));
+    form.replaceWith(list);
+    back.onclick = () => { list.replaceWith(form); say.textContent = ""; };
+    apply.onclick = async () => {
+      apply.disabled = back.disabled = true; say.textContent = "Saving and checking. This can take ten seconds…";
+      try { const r = await post("api/config/save", { password: admin, section: name, version: s.version, values }); await reloadConfig(name, OUTCOMES[r.outcome] || r.outcome); }
+      catch (x) {
+        // Without an answer from the dashboard the change may have been made.
+        if (!x.code) { say.textContent = "The dashboard did not answer, so we do not know whether it was saved. Close this, and open it again to check."; return; }
+        say.textContent = `Not saved: ${x.message}`; back.disabled = false;
+      }
+    };
+  };
+  return box;
+}
 
 // ---- Main loop ----
 function health() {

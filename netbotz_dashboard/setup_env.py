@@ -122,11 +122,12 @@ def complete_device(path: Path, *, ask: bool, trust_new: bool) -> None:
     load_device(path, path.stem, path.parent, path)
 
 
-def set_password(path: Path) -> None:
-    """Ask for a new dashboard password. Without a terminal it is one line of
+def set_password(path: Path, key: str = "DASHBOARD_PASSWORD") -> None:
+    """Ask for a new dashboard or administrator password. Without a terminal it is one line of
     input, so that it never has to be on a command line."""
+    name = "administrator" if key == "ADMIN_PASSWORD" else "dashboard"
     if sys.stdin.isatty():
-        password = getpass.getpass("New dashboard password (Enter to generate one): ")
+        password = getpass.getpass(f"New {name} password (Enter to generate one): ")
         if password and getpass.getpass("Again: ") != password:
             raise ConfigError("the two passwords differ")
     else:
@@ -134,12 +135,14 @@ def set_password(path: Path) -> None:
     if password and len(password) < 8:
         raise ConfigError("use at least 8 characters")
     env = _Env(path)
-    env.put("DASHBOARD_PASSWORD", password or secrets.token_urlsafe(15))
-    if parse_env(env.text)["DASHBOARD_PASSWORD"] != env.values["DASHBOARD_PASSWORD"]:
+    env.put(key, password or secrets.token_urlsafe(15))
+    if env.values.get("ADMIN_PASSWORD") == env.values.get("DASHBOARD_PASSWORD"):
+        raise ConfigError("the dashboard and administrator passwords must differ")
+    if parse_env(env.text)[key] != env.values[key]:
         raise ConfigError("that password cannot be stored; avoid quotes at both ends")
     env.save()
     if not password:
-        print(f"Generated a password. It is DASHBOARD_PASSWORD in {path}")
+        print(f"Generated a password. It is {key} in {path}")
 
 
 def main() -> int:
@@ -148,12 +151,15 @@ def main() -> int:
     parser.add_argument("config_dir", type=Path, nargs="?")
     parser.add_argument("--device", action="store_true", help="env is a further unit's file")
     parser.add_argument("--set-password", action="store_true")
+    parser.add_argument("--set-admin-password", action="store_true")
     parser.add_argument("--ask", action="store_true", help="prompt for missing values")
     parser.add_argument("--trust-new-certificate", action="store_true")
     args = parser.parse_args()
     try:
         if args.set_password:
             set_password(args.env)
+        elif args.set_admin_password:
+            set_password(args.env, "ADMIN_PASSWORD")
         elif args.device:
             complete_device(args.env, ask=args.ask, trust_new=args.trust_new_certificate)
         elif args.config_dir is None:

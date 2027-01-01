@@ -3,7 +3,8 @@
 ## Requirements
 
 - Live camera, sensor readings, alerts, history, and a motion timeline for
-  NetBotz appliances, without changing their settings.
+  NetBotz appliances.
+- Changing selected settings of the appliance, behind a second password.
 - Long-term history kept locally, because the appliance holds only hours.
 - A shared layout that anyone with the login can rearrange and save.
 - Several units, each with its own page, and an overview.
@@ -44,3 +45,10 @@ See [How to query a NetBotz](appliance-api.md).
   such as the test sound exist only on a unit's own page.
 - A pod counts as disconnected only if the appliance says so. Not knowing neither
   starts nor ends an alert.
+- A setting of the appliance is replaced as a whole. The dashboard sends back
+  every field it does not know exactly as it was, and refuses a setting that holds
+  a password or a field of an unexpected kind.
+- A change is logged before it is sent, sent once, and read back. If the connection
+  breaks after sending, the outcome is reported as unknown, not as failed.
+- There is no nginx or Apache. Python's own HTTPS server is enough for a few
+  viewers on a home or office network.

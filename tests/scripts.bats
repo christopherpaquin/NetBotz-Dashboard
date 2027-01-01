@@ -67,7 +67,7 @@ setup() {
 copy_repo() {
   copy="$BATS_TEST_TMPDIR/copy"
   mkdir -p "$copy"
-  cp -r "$repo"/{netbotz_dashboard,systemd,install.sh,.env-template,.env-device-template,dashboard.conf-example} "$copy/"
+  cp -r "$repo"/{netbotz_dashboard,systemd,install.sh,lib.sh,.env-template,.env-device-template,dashboard.conf-example} "$copy/"
   printf '#!/bin/sh\nexit 0\n' > "$copy/healthcheck.sh"
   printf '#!/bin/sh\necho yes\n' > "$BATS_TEST_TMPDIR/bin/loginctl"
   chmod +x "$copy/healthcheck.sh" "$BATS_TEST_TMPDIR/bin/loginctl"
@@ -121,4 +121,69 @@ copy_repo() {
   [ "$status" -eq 0 ]
   grep -qx 'DASHBOARD_PASSWORD=correct horse' "$deployed/config.env"
   [[ "$output" != *"correct horse"* ]]
+}
+
+release() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/os-release"; }
+fix() { bash -c '. "$1/lib.sh"; shift; install_command "$@"' _ "$repo" "$BATS_TEST_TMPDIR/os-release" "$@"; }
+
+@test "the right install command is given for each system" {
+  release 'ID=ubuntu' 'ID_LIKE=debian' 'VERSION_ID="26.04"'
+  [ "$(fix python openssl)" = "sudo apt-get install -y python3 openssl" ]
+  release 'ID=debian' 'VERSION_ID="12"'
+  [ "$(fix openssl)" = "sudo apt-get install -y openssl" ]
+  release 'ID=fedora' 'VERSION_ID=43'
+  [ "$(fix python)" = "sudo dnf install -y python3" ]
+  release 'ID="rhel"' 'ID_LIKE="fedora"' 'VERSION_ID="9.6"'
+  [ "$(fix python openssl)" = "sudo dnf install -y python3 openssl" ]
+  release 'ID="almalinux"' 'ID_LIKE="rhel centos fedora"' 'VERSION_ID="8.10"'
+  [ "$(fix python)" = "sudo dnf install -y python3.11" ]
+  release 'ID=arch'
+  run fix python
+  [ "$status" -ne 0 ]
+}
+
+# A PATH with the usual tools but no Python or OpenSSL except what is added.
+bare_path() {
+  bare="$BATS_TEST_TMPDIR/bare"
+  mkdir -p "$bare"
+  for tool in bash cat dirname basename env id grep mkdir cp chmod rm mv sed install mktemp hostname sudo loginctl; do
+    ln -sf "$(command -v "$tool" || echo /bin/true)" "$bare/$tool"
+  done
+  ln -sf "$BATS_TEST_TMPDIR/bin/systemctl" "$bare/systemctl"
+}
+
+@test "missing programs are named and nothing is installed without a yes" {
+  copy_repo
+  bare_path
+  rm "$bare/sudo"
+  printf '#!/bin/sh\ntouch "%s/sudo-was-run"\n' "$BATS_TEST_TMPDIR" > "$bare/sudo"
+  chmod +x "$bare/sudo"
+  run env PATH="$bare" "$bare/bash" "$copy/install.sh" < /dev/null
+  [ "$status" -eq 3 ]
+  [[ "$output" == *"Missing: python openssl"* ]]
+  [ ! -e "$BATS_TEST_TMPDIR/sudo-was-run" ]
+  [ ! -e "$HOME/.local/lib/netbotz-dashboard" ]
+}
+
+@test "a newer Python is used everywhere when python3 is too old" {
+  copy_repo
+  bare_path
+  printf '#!/bin/sh\nexit 1\n' > "$bare/python3"
+  printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v python3)" > "$bare/python3.11"
+  chmod +x "$bare/python3" "$bare/python3.11"
+  ln -s "$(command -v openssl)" "$bare/openssl"
+  run env PATH="$bare" "$bare/bash" "$copy/install.sh" < /dev/null
+  [ "$status" -eq 0 ]
+  grep -qF "ExecStart=\"$bare/python3.11\" " "$HOME/.config/systemd/user/netbotz-dashboard.service"
+}
+
+@test "set-admin-password must differ from the dashboard password" {
+  copy_repo
+  run "$copy/install.sh" --set-password <<< "first password"
+  [ "$status" -eq 0 ]
+  run "$copy/install.sh" --set-admin-password <<< "first password"
+  [ "$status" -ne 0 ]
+  run "$copy/install.sh" --set-admin-password <<< "second password"
+  [ "$status" -eq 0 ]
+  grep -qx 'ADMIN_PASSWORD=second password' "$deployed/config.env"
 }

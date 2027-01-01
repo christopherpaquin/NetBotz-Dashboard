@@ -3,7 +3,9 @@
 [![CI](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/ci.yaml/badge.svg)](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/ci.yaml)
 [![Trivy](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/trivy-scan.yaml/badge.svg)](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/trivy-scan.yaml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
-![Tested on](https://img.shields.io/badge/tested%20on-Ubuntu%2026.04-E95420?logo=ubuntu&logoColor=white)
+![Ubuntu](https://img.shields.io/badge/tested%20on-Ubuntu%2026.04-E95420?logo=ubuntu&logoColor=white)
+![AlmaLinux](https://img.shields.io/badge/tested%20on-AlmaLinux%209-082336?logo=almalinux&logoColor=white)
+![SELinux](https://img.shields.io/badge/SELinux-enforcing-2E7D32)
 
 ![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
 ![JavaScript](https://img.shields.io/badge/JavaScript-no%20framework-F7DF1E?logo=javascript&logoColor=black)
@@ -11,6 +13,7 @@
 ![systemd](https://img.shields.io/badge/systemd-user%20service-30D475?logo=linux&logoColor=white)
 ![SNMP](https://img.shields.io/badge/SNMP-v1%20%7C%20v2c-555555)
 ![Slack](https://img.shields.io/badge/Slack-alerts-4A154B)
+![Web server](https://img.shields.io/badge/web%20server-built%20in-brightgreen)
 ![Dependencies](https://img.shields.io/badge/Python%20packages%20needed-none-brightgreen)
 
 A modern web dashboard that gives APC NetBotz monitors a second life, without
@@ -24,6 +27,7 @@ the old Java program.
 - [Use the page](#-use-the-page)
 - [Change settings](#-change-settings)
 - [Change the web password](#-change-the-web-password)
+- [Configure the NetBotz itself](#-configure-the-netbotz-itself)
 - [Alerts](#-alerts)
 - [More than one NetBotz](#-more-than-one-netbotz)
 - [Update, restart, and back up](#-update-restart-and-back-up)
@@ -48,7 +52,7 @@ the old Java program.
 | Layout you arrange by dragging, and ten color themes | ✅ |
 | Network speed and traffic, using SNMP | ✅ Optional |
 | Play a test sound on the NetBotz's speaker | ✅ |
-| Change settings in the NetBotz itself | ❌ Not yet |
+| Change time servers, DNS, and location in the NetBotz itself | ✅ With a second password |
 
 This project is not affiliated with APC or Schneider Electric.
 
@@ -57,8 +61,24 @@ This project is not affiliated with APC or Schneider Electric.
 ## 📋 What you need
 
 - A NetBotz on your network, and a login for it.
-- A Linux computer that is always on, with systemd, Python 3.9 or newer, and
-  OpenSSL. You do not need root or any Python packages.
+- A Linux computer that is always on.
+
+| Program | Notes |
+| --- | --- |
+| Python 3.9 or newer | The installer offers to install it if it is missing |
+| OpenSSL | The same |
+| systemd | Every system below has it |
+| nginx or Apache | ❌ **Not needed.** The dashboard is its own web server, with HTTPS |
+| Python packages, database server, root | ❌ Not needed |
+
+| System | Status |
+| --- | --- |
+| Ubuntu 26.04 | ✅ Used every day |
+| AlmaLinux 9 with SELinux enforcing | ✅ Tested: install, restart, reboot, firewall, and uninstall |
+| RHEL 9 and Rocky Linux 9 | ⚠️ Should work like AlmaLinux 9 |
+| Fedora 43 | ⚠️ The program is tested, installing is not |
+| RHEL 8 and its relatives | ⚠️ Untested. The installer uses Python 3.11 there |
+| Debian and older Ubuntu | ⚠️ Untested |
 
 ---
 
@@ -73,6 +93,8 @@ This project is not affiliated with APC or Schneider Electric.
   ./install.sh
   ```
 
+- [ ] If a firewall is on, the installer prints the command that opens the port. It
+      never changes the firewall by itself.
 - [ ] Open the address it prints. Your browser warns you once, because the
       dashboard makes its own certificate.
 - [ ] Log in as `admin`. The password is `DASHBOARD_PASSWORD` in the file `.env`.
@@ -81,6 +103,12 @@ This project is not affiliated with APC or Schneider Electric.
   ```bash
   sudo loginctl enable-linger $USER
   ```
+
+Log in to the computer as the user that will run it, directly or with `ssh`. It
+does not work from `su` or `sudo`.
+
+**SELinux** can stay enforcing. Everything runs as your own user from your home
+folder, so it needs no special policy.
 
 ---
 
@@ -135,6 +163,28 @@ browser then asks you to log in again. To change the user name too, edit
 This is the password of the dashboard. If you change the password **in the
 NetBotz**, put the new one in `.env` as `NETBOTZ_PASSWORD` and run
 `./install.sh`.
+
+---
+
+## ⚙️ Configure the NetBotz itself
+
+The **Configure** button with the gear, at the top right, changes settings inside
+the NetBotz, which used to need the old Java program. It has its own password,
+so that people who may look at the dashboard cannot change the device:
+
+```bash
+./install.sh --set-admin-password
+```
+
+| Setting | Here |
+| --- | --- |
+| Time servers, DNS, location, and contact | ✅ Can be changed |
+| Network address | 👁️ Shown only. A mistake could cut the NetBotz off |
+| SNMP, e-mail, and users | ❌ Use Advanced View. The NetBotz hides their passwords, so changing them here could erase those |
+
+Before saving, you see the old and new values. Afterwards the dashboard reads the
+setting back and tells you whether the NetBotz really has it. It also keeps a list
+of all changes made here.
 
 ---
 
@@ -197,6 +247,7 @@ same short name again.
 | Restart | `systemctl --user restart netbotz-dashboard` |
 | Stop, or start | `systemctl --user stop netbotz-dashboard`, or `start` |
 | See the log | `journalctl --user -u netbotz-dashboard -n 50` |
+| See the log on Red Hat systems | `sudo journalctl _SYSTEMD_USER_UNIT=netbotz-dashboard.service -n 50` |
 | Check that data arrives | `./healthcheck.sh` |
 
 ✅ **Running `./install.sh` again never deletes your history, pictures, or
@@ -222,6 +273,9 @@ Run `./healthcheck.sh` first. Then look at the message on the page or in the log
 | Connection reset by peer | The NetBotz's own web server may be stuck. Turn its power off and on |
 | Appliance rejected the login | Correct the login in `.env`, then run `./install.sh` |
 | Appliance certificate changed | If you changed it, run `./install.sh --trust-new-certificate` |
+| Your user has no systemd session | Log in directly or with `ssh`, not with `su` or `sudo` |
+| The page does not open from another computer | Open the port in the firewall: run `./install.sh` again to see the command |
+| Too many wrong passwords | Wait five minutes |
 | No SNMP answer | Check `SNMP_COMMUNITY` and `SNMP_VERSION` in `.env` |
 | Slack answered HTTP 404 | The webhook was deleted. Create a new one |
 
@@ -252,8 +306,9 @@ passwords, pictures, or whole XML answers, because they can show private details
 - 🔑 Change the NetBotz's factory password.
 - 🤐 Passwords and the Slack webhook are only in `.env` and `devices/`, which git
   ignores. Slack messages hold names and values, never pictures or addresses.
-- 📖 It never changes settings in the NetBotz. Its only effect there is the test
-  sound, which `SPEAKER_TEST=false` turns off.
+- ⚙️ Changing the NetBotz needs the second password, which is off until you set it.
+  Five wrong tries lock it for five minutes. Every change is recorded.
+- 🔊 Everyone can play the test sound, unless you set `SPEAKER_TEST=false`.
 - 📡 SNMP v1 and v2c are not encrypted. Use a read-only community that is not
   also a password.
 

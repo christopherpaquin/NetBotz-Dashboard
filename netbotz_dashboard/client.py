@@ -1,7 +1,8 @@
 """Client for the NetBotz appliance's web interface.
 
-Three kinds of request exist here: `variable-query` reads, camera stills, and
-testing an audio alert, which plays a sound. Nothing here changes settings.
+Four kinds of request exist here: `variable-query` reads, camera stills, testing
+an audio alert, which plays a sound, and `write`, which changes settings. Only
+appliance_config uses the last one.
 """
 
 from __future__ import annotations
@@ -27,6 +28,11 @@ RES_RE = re.compile(r"\d{2,4}x\d{2,4}")
 
 class ApplianceError(Exception):
     """The appliance could not be read."""
+
+
+class OutcomeUnknown(ApplianceError):
+    """A change was sent, but whether it was made is not known. It must not be
+    sent again blindly."""
 
 
 class AuthError(ApplianceError):
@@ -323,6 +329,51 @@ class Client:
 
     def product(self) -> dict[str, str]:
         return parse_product(self._query(PRODUCT_QUERY))
+
+    def variable(self, varid: str) -> ET.Element:
+        """One variable with all its details."""
+        if not ID_RE.fullmatch(varid):
+            raise ValueError("bad variable id")
+        root = _root(
+            self._query(
+                "<variable-query><result-filter><incmeta/></result-filter>"
+                f'<id-query varid="{varid}"/></variable-query>'
+            )
+        )
+        found = root.find(f"variable[@varid='{varid}']")
+        return found if found is not None else ET.Element("variable")
+
+    def write(self, change: str) -> bytes:
+        """Send a change once and return the appliance's answer."""
+        self._acquire()
+        connection = None
+        try:
+            if self._clock() < self._blocked_until:
+                raise AuthError("appliance rejected the login; waiting before trying again")
+            try:
+                connection = self._connect()
+            except OSError as exc:
+                raise ApplianceError(f"cannot reach the appliance: {exc}") from exc
+            form = {"Content-Type": "application/x-www-form-urlencoded"}
+            body = urllib.parse.urlencode({"WRITE": change})
+            try:
+                connection.request(
+                    "POST", "/xmlWrite", body=body, headers={**self._headers, **form}
+                )
+                response = connection.getresponse()
+                answer = response.read(MAX_RESPONSE)
+            except (OSError, http.client.HTTPException) as exc:
+                raise OutcomeUnknown("the connection broke after the change was sent") from exc
+            if response.status in (401, 403):
+                self._blocked_until = self._clock() + AUTH_COOLDOWN
+                raise AuthError("appliance rejected the login")
+            if response.status != 200:
+                raise OutcomeUnknown(f"the appliance answered HTTP {response.status}")
+            return answer
+        finally:
+            if connection is not None:
+                connection.close()
+            self._lock.release()
 
     def sounds(self) -> list[Sound]:
         return parse_sounds(self._query(SOUND_QUERY))
