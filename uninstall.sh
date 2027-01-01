@@ -46,10 +46,17 @@ if $purge; then
   if [[ -n "$data_dir" && -d "$data_dir" ]]; then
     rm -f "$data_dir"/history.sqlite3{,-wal,-shm}
     rm -rf "$data_dir/snapshots"
+    for unit_dir in "$data_dir"/devices/*/; do
+      [[ -d "$unit_dir" ]] || continue
+      rm -f "$unit_dir"history.sqlite3{,-wal,-shm}
+      rm -rf "${unit_dir}snapshots"
+      rmdir --ignore-fail-on-non-empty "$unit_dir"
+    done
+    [[ ! -d "$data_dir/devices" ]] || rmdir --ignore-fail-on-non-empty "$data_dir/devices"
     rmdir --ignore-fail-on-non-empty "$data_dir"
   fi
   rm -rf "$config_dir"
-  echo "Removed the dashboard, its settings, and its data. The repo's .env is still here."
+  echo "Removed the dashboard, its settings, and its data. The repo's .env and devices/ are still here."
 else
   echo "Removed the dashboard. Kept settings in $config_dir and data in ${data_dir:-(unknown)}."
 fi

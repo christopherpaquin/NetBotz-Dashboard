@@ -5,7 +5,7 @@ usage() {
   cat << 'EOF'
 Usage: ./healthcheck.sh [--wait SECONDS] [--help]
 
-Succeeds only if the dashboard answers and has fresh data from the appliance.
+Succeeds only if the dashboard answers and has fresh data from every NetBotz.
 EOF
 }
 
@@ -50,7 +50,10 @@ while True:
                 sys.exit(0)
             problem = "unexpected answer"
     except urllib.error.HTTPError as e:
-        problem = "dashboard is up, but has no fresh data from the appliance" if e.code == 503 else str(e)
+        problem = str(e)
+        if e.code == 503:
+            health = json.load(e)
+            problem = f"dashboard is up, but only {health['answering']} of {health['units']} NetBotz units give fresh data"
     except OSError as e:
         problem = f"dashboard is not answering: {e}"
     if time.monotonic() >= deadline:

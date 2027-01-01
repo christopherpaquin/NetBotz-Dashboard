@@ -36,8 +36,10 @@ CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
     ("camera", "rotate"): ("0", "90", "180", "270"),
     ("camera", "flip"): ("none", "horizontal", "vertical"),
 }
+# On the overview page, @ and a unit id say which unit a widget is about.
 WIDGET_RE = re.compile(
-    r"(camera|status|motion|device|alerts|(value|chart|gauge|sample):[A-Za-z0-9_.\-]{1,128})"
+    r"(camera|status|motion|device|alerts|unit|(value|chart|gauge|sample):[A-Za-z0-9_.\-]{1,128})"
+    r"(@[a-z0-9][a-z0-9-]{0,31})?"
 )
 SENSOR_RE = re.compile(r"[A-Za-z0-9_.\-]{1,128}")
 SECTIONS = ("display", "camera", "levels", "messages", "layout")
@@ -65,7 +67,7 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
         "display": {},
         "camera": {},
         "levels": {},
-        "messages": {"all": "on", "appliance": "on"},
+        "messages": {"all": "on", "appliance": "on", "pods": "on"},
         "layout": {},
     }
     for section, extra in known.items():
@@ -190,10 +192,22 @@ def update_text(text: str, settings: dict[str, dict[str, Any]]) -> str:
     return "\n".join(output) + "\n"
 
 
+PAGE_HEADER = """\
+# NetBotz Dashboard: one page. See dashboard.conf for what each setting means.
+# Units, clock, and theme are shared by all pages and are set there, not here.
+
+"""
+
+
 class Settings:
-    def __init__(self, path: Path) -> None:
+    """One settings file. All pages share one lock, because saving one page can
+    also change the display settings that they have in common."""
+
+    def __init__(self, path: Path, lock: threading.RLock | None = None, page: bool = False) -> None:
         self._path = path
-        self._lock = threading.Lock()
+        self.lock = lock or threading.RLock()
+        # A page of a further unit, which has only its title under [display].
+        self._page = page
         self._good: dict[str, dict[str, Any]] = validate({})
 
     def _read(self) -> tuple[str, str]:
@@ -206,28 +220,33 @@ class Settings:
     def current(self) -> dict[str, Any]:
         """Settings plus `version`. A broken hand edit keeps the last good
         settings in use and is reported in `error`."""
-        with self._lock:
+        with self.lock:
             error = None
             try:
                 text, version = self._read()
                 self._good = parse(text)
             except (SettingsError, OSError, UnicodeDecodeError) as exc:
-                error = f"dashboard.conf: {exc}"
+                error = f"{self._path.name}: {exc}"
                 version = "invalid"
             return {**self._good, "version": version, "error": error}
 
     def save(self, data: Any, version: str) -> None:
         validate(data)
-        with self._lock:
+        with self.lock:
             text, now = self._read()
             if now != version:
                 raise Conflict("The settings were changed by someone else. Reload and try again.")
             # A page from an older version does not know newer sections, so a
             # missing one is kept. An empty one is a request to clear it.
             clean = validate({**parse(text), **data})
-            updated = update_text(text, clean)
+            wanted = clean
+            if self._page:
+                title = {"title": clean["display"]["title"]}
+                clean = {**clean, "display": validate({"display": title})["display"]}
+                wanted = {**clean, "display": title}
+            updated = update_text(text or (PAGE_HEADER if self._page else ""), wanted)
             if parse(updated) != clean:
-                raise SettingsError("could not update dashboard.conf safely; edit it by hand")
+                raise SettingsError("could not update the settings file safely; edit it by hand")
             if updated == text:
                 return
             if text:
@@ -247,3 +266,34 @@ class Settings:
             )
             for path in old[:-BACKUPS]:
                 path.unlink(missing_ok=True)
+
+
+class PageSettings:
+    """The settings of a further page: its own file, with the shared display
+    settings of dashboard.conf merged in."""
+
+    def __init__(self, shared: Settings, path: Path) -> None:
+        self._shared = shared
+        self._own = Settings(path, shared.lock, page=True)
+
+    def current(self) -> dict[str, Any]:
+        with self._shared.lock:
+            shared, own = self._shared.current(), self._own.current()
+        return {
+            **own,
+            "display": {**shared["display"], "title": own["display"]["title"]},
+            "version": f"{shared['version']}-{own['version']}",
+            "error": shared["error"] or own["error"],
+        }
+
+    def save(self, data: Any, version: str) -> None:
+        clean = validate(data)
+        with self._shared.lock:
+            shared, own = self._shared.current(), self._own.current()
+            if version != f"{shared['version']}-{own['version']}":
+                raise Conflict("The settings were changed by someone else. Reload and try again.")
+            if "display" in data:
+                display = {**clean["display"], "title": shared["display"]["title"]}
+                if display != shared["display"]:
+                    self._shared.save({"display": display}, shared["version"])
+            self._own.save(data, own["version"])

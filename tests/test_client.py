@@ -107,3 +107,21 @@ def test_product(appliance):
         "name": "Rack Monitor 450",
         "firmware": "4.6.4",
     }
+
+
+def test_unclear_pod_states_are_unknown():
+    def pod(varid, value):
+        return (
+            f'<variable varid="{varid}" classpath="/nbEnclosure/x">{value}'
+            '<metadata slotid="nbLabel"><nls-string-val raw="x">Pod</nls-string-val></metadata>'
+            "</variable>"
+        )
+
+    body = (
+        pod("a", "<u32-val>0</u32-val>")
+        + pod("b", "<u32-val>2</u32-val>")
+        + pod("c", '<u32-val isnull="yes"/>')
+        + pod("d", "<u32-val>9</u32-val>")
+    )
+    states = {k: v[1] for k, v in parse_reading(document(NOW, body)).pods.items()}
+    assert states == {"a": 0, "b": 2, "c": None, "d": None}

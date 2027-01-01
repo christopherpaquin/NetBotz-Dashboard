@@ -61,6 +61,20 @@ const when = (ms) => { const p = parts(ms); return `${dateOf(p)} ${timeOf(p, tru
 const clock = (ms) => timeOf(parts(ms), true);
 const axisTime = (ms, span) => { const p = parts(ms); return span > 2 * DAY ? dateOf(p, span > 300 * DAY) : timeOf(p, span < 10 * 60e3); };
 
+// ---- Pages ----
+// On the overview, ids end in @ and the unit's id. Requests with such an id
+// reach the right unit, so most widgets need not know which page they are on.
+const onOverview = () => state.page === "overview";
+const unitOf = (id) => state.units.find((u) => u.id === id);
+const pageOf = (id) => (onOverview() ? `d/${id}/` : id === "overview" ? "../../" : `../${id}/`);
+function drawUnits() {
+  $("units").hidden = !state.units.length;
+  const link = (id, name, n, ok) => el("a", { href: id === state.page ? "" : pageOf(id), ...(id === state.page ? { "aria-current": "page" } : {}) },
+    el("span", { className: `level l${ok ? n : 2}`, title: ok ? WORDS[n] : "Not answering" }), ` ${name}`);
+  const worst = Math.max(0, ...state.units.map((u) => (u.ok ? u.level : 2)));
+  $("units").replaceChildren(link("overview", "Overview", worst, true), ...state.units.map((u) => link(u.id, u.name, u.level, u.ok)));
+}
+
 // ---- Sensors ----
 const isNumeric = (s) => !s.states.length;
 const isTemp = (s) => /degc|celsius/i.test(s.unit);
@@ -159,13 +173,21 @@ function gaugeInto(w, s) {
   markLevel(w, s);
 }
 function alertsInto(w) {
+  // Turns an alert key such as pod.X or appliance@unit into words.
+  const say = (key) => {
+    const [local, unit] = key.split("@"), prefix = unit ? `${unitOf(unit)?.name ?? unit}: ` : "", s = sensor(key);
+    if (local === "appliance") return `${prefix}${unit ? "not answering" : "NetBotz is not answering"}`;
+    if (local.startsWith("pod.")) { const p = state.pods[local.slice(4) + (unit ? `@${unit}` : "")]; return `${prefix}${p?.label ?? local.slice(4)} ${p?.state === 1 ? "has an error" : "is disconnected"}`; }
+    return s ? `${sensorName(s)}: ${show(s, s.value)}${ownAlarm(s) ? " (the NetBotz’s own alarm, not sent to Slack)" : ""}` : key;
+  };
   const a = state.alerts, active = [...Object.entries(a.levels), ...state.sensors.filter(ownAlarm).map((s) => [s.id, 2])];
-  const head = active.length ? active.map(([k, n]) => el("p", {}, levelTag(n), ` ${k === "appliance" ? "NetBotz is not answering" : sensor(k) ? `${sensorName(sensor(k))}: ${show(sensor(k), sensor(k).value)}${ownAlarm(sensor(k)) ? " (the NetBotz’s own alarm, not sent to Slack)" : ""}` : k}`))
-    : [Object.keys(shown.levels).length ? el("p", {}, levelTag(0), " Nothing needs attention") : el("p", { className: "sub" }, "No warning levels are set. Press Edit, then Warning levels.")];
+  const head = active.length ? active.map(([key, n]) => el("p", {}, levelTag(n), ` ${say(key)}`))
+    : [Object.keys(shown.levels).length ? el("p", {}, levelTag(0), " Nothing needs attention")
+      : el("p", { className: "sub" }, onOverview() ? "No warning levels are set. Set them on each unit’s own page." : "No warning levels are set. Press Edit, then Warning levels.")];
   const sent = (r) => (r.sent === 1 ? "Sent to Slack" : r.sent === 0 ? "Waiting to send" : r.error === "turned off" ? "Turned off" : r.error ? `Not sent: ${r.error}` : "");
-  const test = el("button", {}, "Send test"), note = el("span", { className: "sub" }, w.note || (!a.slack ? "Slack is not set up" : a.error ? `Slack problem: ${a.error}` : state.settings.messages.all === "off" ? "Slack messages are off" : "Slack is set up"));
+  const test = el("button", {}, "Send test"), note = el("span", { className: "sub" }, w.note || (!a.slack ? "Slack is not set up" : a.error ? `Slack problem: ${a.error}` : !onOverview() && state.settings.messages.all === "off" ? "Slack messages are off" : "Slack is set up"));
   const choose = el("button", { onclick: openMessages }, "Choose alerts");
-  choose.hidden = test.hidden = !a.slack; choose.disabled = editing; test.disabled = Date.now() < (w.until || 0);
+  choose.hidden = test.hidden = !a.slack || onOverview(); choose.disabled = editing; test.disabled = Date.now() < (w.until || 0);
   test.onclick = async () => {
     test.disabled = true; w.until = Date.now() + 10500; w.note = "Sending…"; note.textContent = w.note;
     try { await call("api/alert-test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); w.note = "Test sent. Check Slack."; } catch (e) { w.note = `Not sent: ${e.message}`; }
@@ -181,18 +203,18 @@ function openMessages() {
 }
 function drawMessages() {
   const now = state.settings.messages, off = now.all === "off";
-  const rows = [["all", "Send alerts to Slack", ""], ["appliance", "The NetBotz stops answering", ""],
+  const rows = [["all", "Send alerts to Slack", ""], ["appliance", "The NetBotz stops answering", ""], ["pods", "A camera or sensor pod is disconnected", ""],
     ...state.sensors.filter((s) => state.settings.levels[s.id]).map((s) => [s.id, sensorName(s), show(s, s.value)])];
   $("messages-list").replaceChildren(...rows.map(([key, text, value]) => {
     const box = el("input", { type: "checkbox", checked: now[key] !== "off", disabled: off && key !== "all" });
     box.onchange = () => saveMessage(key, box.checked);
     return el("label", {}, box, text, el("span", { className: "sub" }, value));
   }));
-  if (rows.length === 2) $("messages-list").append(el("p", { className: "sub" }, "Sensors appear here once they have warning levels."));
+  if (rows.length === 3) $("messages-list").append(el("p", { className: "sub" }, "Sensors appear here once they have warning levels."));
 }
 async function saveMessage(key, on) {
   const note = $("messages-note"), messages = { ...state.settings.messages, [key]: on ? "on" : "off" };
-  if (on && key !== "all" && key !== "appliance") delete messages[key];
+  if (on && !["all", "appliance", "pods"].includes(key)) delete messages[key];
   note.textContent = "Saving…";
   for (const box of $("messages-list").querySelectorAll("input")) box.disabled = true;
   try {
@@ -206,36 +228,44 @@ async function saveMessage(key, on) {
 }
 
 // ---- Camera ----
-function orient(img) {
-  const { rotate, flip } = shown.camera;
+function orient(img, camera) {
+  // The overview shows each camera the way its own page does.
+  const { rotate, flip } = camera?.rotate ? camera : shown.camera;
   img.className = rotate === "90" || rotate === "270" ? "side" : "";
   img.style.transform = `${{ none: "", horizontal: "scaleX(-1) ", vertical: "scaleY(-1) " }[flip]}rotate(${rotate}deg)`;
   return img;
 }
-function cameraWidget(w) {
+function cameraWidget(w, unit) {
+  const mine = () => state.cameras.filter((c) => !unit || c.id.endsWith(`@${unit}`));
   const img = el("img", { alt: "Live camera" }), error = el("p", { hidden: true });
   const pick = el("select", { ariaLabel: "Camera" }), size = el("select", { ariaLabel: "Picture size" });
   w.body.append(el("div", { className: "frame" }, img, error));
   w.title.after(el("div", { className: "row" }, pick, size));
   let camera = null, alive = true;
   const choose = () => {
-    camera = state.cameras.find((c) => c.id === pick.value) || state.cameras[0];
+    camera = mine().find((c) => c.id === pick.value) || mine()[0];
     size.replaceChildren(...(camera?.resolutions || []).map((r) => el("option", { value: r, selected: r === "640x480" }, r)));
   };
   pick.addEventListener("change", choose);
   w.update = () => {
-    orient(img);
-    if (pick.options.length !== state.cameras.length) {
-      pick.replaceChildren(...state.cameras.map((c) => el("option", { value: c.id }, c.label)));
+    const list = mine();
+    if (camera) camera = list.find((c) => c.id === camera.id) || camera;
+    orient(img, camera);
+    if (pick.options.length !== list.length) {
+      pick.replaceChildren(...list.map((c) => el("option", { value: c.id }, c.label)));
       choose();
     }
-    pick.hidden = state.cameras.length < 2;
+    pick.hidden = list.length < 2;
+    img.hidden = camera?.connected === false;
+    if (!list.length) { error.textContent = "This NetBotz has no camera."; error.hidden = false; }
+    else if (img.hidden) { error.textContent = "The camera pod is disconnected. Check its USB cable."; error.hidden = false; w.off = true; }
+    else if (w.off) { error.hidden = true; w.off = false; }
   };
   w.close = () => { alive = false; if (img.src.startsWith("blob:")) URL.revokeObjectURL(img.src); };
   (async function loop() {
     while (alive) {
       let wait = shown.camera.refresh * 1000;
-      if (camera && !document.hidden) {
+      if (camera && camera.connected !== false && !document.hidden) {
         try {
           const r = await fetch(`camera/${camera.id}.jpg?res=${size.value}`, { signal: AbortSignal.timeout(20000) });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
@@ -352,9 +382,12 @@ function motionTable(events) {
 const motionSummary = ({ events }) => (events.length ? `Last motion ${when(events[0].start_ms)} (${duration(events[0])}). ${events.length} in this range.` : "No motion recorded in this range.");
 
 // ---- Widgets ----
+// "camera@unit" is a camera widget, "gauge:SENSOR@unit" a gauge of a sensor.
+function typeOf(key) { const [type, id] = key.split(":"); return id === undefined ? [type.split("@")[0], undefined] : [type, id]; }
 function titleOf(key) {
-  const [type, id] = key.split(":");
-  if (type === "camera") return "Camera";
+  const [type, id] = typeOf(key), unit = key.split("@")[1];
+  if (type === "unit") return unitOf(unit)?.name ?? unit;
+  if (type === "camera") return unit ? `${unitOf(unit)?.name ?? unit}: Camera` : "Camera";
   if (type === "status") return "All sensors";
   if (type === "device") return "Device";
   if (type === "alerts") return "Alerts";
@@ -481,14 +514,24 @@ function deviceFacts() {
   return [fact("Model", p.model || "Unknown"), fact("Firmware", p.firmware || "Unknown"), ...(n?.ok ? [fact("Running for", ago(n.started_ms))] : []),
     fact("Clock", off === null ? "Unknown" : Math.abs(off) < 2000 ? "Correct" : `Off by ${Math.round(Math.abs(off) / 1000)} s`), ...networkFacts()];
 }
+function unitInto(w, id) {
+  const u = unitOf(id);
+  if (!u) return w.body.replaceChildren(el("p", { className: "sub" }, "This NetBotz was removed."));
+  const n = u.ok ? u.level : 2;
+  w.node.classList.toggle("l1", n === 1); w.node.classList.toggle("l2", n === 2);
+  const here = state.sensors.filter((s) => s.id.endsWith(`@${id}`) && s.value !== null && isNumeric(s) && (isTemp(s) || unit(s) === "%") && !/DewPoint/.test(s.kind)).slice(0, 4);
+  w.body.replaceChildren(el("div", { className: "row" }, levelTag(n), el("span", { className: "sub" }, u.ok ? u.model : "Not answering"), el("a", { className: "unit-link", href: pageOf(id) }, "Open page")),
+    el("div", { className: "facts" }, ...here.map((s) => fact(s.label.slice(u.name.length + 2), u.ok ? show(s, s.value) : "–"))));
+}
 function build(key) {
-  const [type, id] = key.split(":");
+  const [type, id] = typeOf(key), unit = key.split("@")[1];
   const body = el("div", { className: "body" }), title = el("h2"), node = el("section", { className: "widget" }, title, body);
   const w = { node, body, title, update() {} };
   const clickable = type === "motion" || type === "value" || type === "chart" || type === "gauge";
   title.append(clickable ? el("button", { title: "Open a closer look", onclick: () => !editing && openDetail(type === "motion" ? "motion" : id) }, titleOf(key)) : titleOf(key));
   node.classList.toggle("graph", type === "chart");
-  if (type === "camera") cameraWidget(w);
+  if (type === "camera") cameraWidget(w, unit);
+  else if (type === "unit") w.update = () => unitInto(w, unit);
   else if (type === "alerts") w.update = () => alertsInto(w);
   else if (type === "device") w.update = () => body.replaceChildren(el("div", { className: "facts" }, ...deviceFacts()));
   else if (type === "status") w.update = () => {
@@ -520,7 +563,7 @@ function build(key) {
     if (!s) return (w.spark = w.speaker = null), body.replaceChildren(el("p", { className: "sub" }, "This sensor has not been seen. It appears here once it is connected."));
     if (type === "chart") return chartInto(w, s, history(id));
     if (type === "gauge") return gaugeInto(w, s);
-    if (s.kind === "nbSpeakerPlugSnr") return speakerInto(w, s);
+    if (s.kind === "nbSpeakerPlugSnr" && !onOverview()) return speakerInto(w, s);
     if (s.kind === "nbLinkStatusSnr" && state.network) return networkInto(w, s);
     if (!w.spark) body.replaceChildren();
     valueInto(w, s);
@@ -532,6 +575,15 @@ function build(key) {
 // ---- Layout ----
 function automatic() {
   const live = state.sensors.filter((s) => isNumeric(s) && s.value !== null), out = {};
+  if (onOverview()) {
+    state.units.forEach((u, i) => { out[`unit@${u.id}`] = [1 + (i % 3) * 4, 1 + Math.floor(i / 3) * 3, 4, 3]; });
+    let row = 1 + Math.ceil(state.units.length / 3) * 3;
+    const seen = state.units.filter((u) => state.cameras.some((c) => c.id.endsWith(`@${u.id}`)));
+    seen.forEach((u, i) => { out[`camera@${u.id}`] = [1 + (i % 2) * 6, row + Math.floor(i / 2) * 7, 6, 7]; });
+    row += Math.ceil(seen.length / 2) * 7;
+    out.alerts = [1, row, 12, 4];
+    return out;
+  }
   const camera = state.cameras.length > 0;
   if (camera) out.camera = [1, 1, 7, 8];
   out.status = camera ? [8, 1, 5, 8] : [1, 1, 12, 6];
@@ -565,9 +617,10 @@ function position() {
   }
 }
 function render() {
-  const auto = shown.display.title === "auto", p = state.product;
-  document.title = $("title").textContent = auto ? p.model || "NetBotz" : shown.display.title;
-  $("model").textContent = auto ? p.name || "" : [p.model, p.name].filter(Boolean).join(", ");
+  const auto = shown.display.title === "auto", p = state.product, plain = auto && !state.name;
+  document.title = $("title").textContent = plain ? p.model || "NetBotz" : auto ? state.name : shown.display.title;
+  $("levels-open").hidden = onOverview(); $("shared-note").hidden = !state.units.length;
+  $("model").textContent = plain ? p.name || "" : [p.model, p.name].filter(Boolean).join(", ");
   if (shown.display.theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = shown.display.theme;
   const keys = Object.keys(layout);
   for (const [k, w] of widgets) if (!(k in layout)) { w.close?.(); w.node.remove(); widgets.delete(k); }
@@ -678,26 +731,29 @@ $("save").onclick = async () => {
   $("save").disabled = true;
   try {
     layout = settle(layout);
-    state.settings = await call("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: base, settings: { ...shown, layout } }) });
+    state.settings = await call("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: base, settings: onOverview() ? { display: shown.display, layout } : { ...shown, layout } }) });
     setEditing(false); notice(); applySaved(); render();
   } catch (e) {
     notice(e.code === 409 ? "Not saved: the settings changed while you were editing. Press Cancel to load them, then make your changes again." : `Not saved: ${e.message}`);
   } finally { $("save").disabled = false; }
 };
 $("add").onclick = () => {
-  const real = ["camera", "status", "device", "alerts", ...(hasMotion() ? ["motion"] : []), ...state.sensors.flatMap((s) => [`value:${s.id}`, ...(isNumeric(s) ? [`gauge:${s.id}`, `chart:${s.id}`] : [])])];
+  const real = onOverview() ? ["alerts", ...state.units.flatMap((u) => [`unit@${u.id}`, ...(state.cameras.some((c) => c.id.endsWith(`@${u.id}`)) ? [`camera@${u.id}`] : [])]),
+    ...state.sensors.flatMap((s) => [`value:${s.id}`, ...(isNumeric(s) ? [`gauge:${s.id}`, `chart:${s.id}`] : [])])] : ["camera", "status", "device", "alerts", ...(hasMotion() ? ["motion"] : []), ...state.sensors.flatMap((s) => [`value:${s.id}`, ...(isNumeric(s) ? [`gauge:${s.id}`, `chart:${s.id}`] : [])])];
   const button = (key, text) => el("button", { onclick: () => {
-    const [type, id] = key.split(":"), bottom = Math.max(0, ...Object.values(layout).map((p) => p[1] + p[3] - 1));
-    const size = { camera: [7, 8], status: [5, 8], device: [6, 3], alerts: [6, 4], gauge: [3, 4], motion: [12, 6], chart: [6, 4], value: [3, 2] }[type] || (SAMPLES[id].states ? [3, 3] : [6, 4]);
+    const [type, id] = typeOf(key), bottom = Math.max(0, ...Object.values(layout).map((p) => p[1] + p[3] - 1));
+    const size = { camera: [7, 8], status: [5, 8], device: [6, 3], alerts: [6, 4], gauge: [3, 4], unit: [4, 3], motion: [12, 6], chart: [6, 4], value: [3, 2] }[type] || (SAMPLES[id].states ? [3, 3] : [6, 4]);
     layout = settle({ ...layout, [key]: [1, bottom + 1, ...size] });
     render(); $("picker").close(); widgets.get(key).node.scrollIntoView({ block: "center" });
   } }, text);
-  const label = (k) => titleOf(k) + (k.startsWith("chart:") ? ": graph" : k.startsWith("gauge:") ? ": gauge" : k.startsWith("value:") ? ": current reading" : "");
+  const label = (k) => titleOf(k) + (k.startsWith("chart:") ? ": graph" : k.startsWith("gauge:") ? ": gauge" : k.startsWith("unit@") ? ": summary" : k.startsWith("value:") ? ": current reading" : "");
   $("picker-list").replaceChildren(...real.filter((k) => !(k in layout)).map((k) => button(k, label(k))),
-    ...Object.entries(SAMPLES).filter(([t]) => !(`sample:${t}` in layout)).map(([t, d]) => button(`sample:${t}`, `${d.label} (sample; ${d.part})`)));
+    ...Object.entries(onOverview() ? {} : SAMPLES).filter(([t]) => !(`sample:${t}` in layout)).map(([t, d]) => button(`sample:${t}`, `${d.label} (sample; ${d.part})`)));
   $("picker").showModal();
 };
 $("options").onclick = () => {
+  // Each camera is set up on its own unit's page.
+  for (const n of ["rotate", "flip", "refresh"]) $("settings-form").elements[n].closest("label").hidden = onOverview();
   for (const f of $("settings-form").elements) if (f.name) f.value = (f.name in shown.display ? shown.display : shown.camera)[f.name];
   $("settings").showModal();
 };
@@ -814,7 +870,7 @@ const csv = (id, query) => el("p", {}, el("a", { href: `api/export.csv?sensor=${
 function health() {
   const a = state.appliance;
   $("health").className = a.ok ? "ok" : "bad";
-  $("health").textContent = a.ok ? `Live, updated ${clock(a.last_ok)}` : `Not updating: ${a.error || "no recent data"}${a.last_ok ? `. Last data ${when(a.last_ok)}` : ""}`;
+  $("health").textContent = onOverview() && !a.ok ? a.error[0].toUpperCase() + a.error.slice(1) : a.ok ? `Live, updated ${clock(a.last_ok)}` : `Not updating: ${a.error || "no recent data"}${a.last_ok ? `. Last data ${when(a.last_ok)}` : ""}`;
   if (!editing) notice(state.settings.error ? `${state.settings.error}. Showing the last good settings.` : "");
 }
 let loadedBuild = null;
@@ -826,7 +882,7 @@ async function loop() {
     // The dashboard was updated: this page's code may not fit it any more.
     if (state.build !== loadedBuild && !editing && !document.querySelector("dialog[open]")) return location.reload();
     if (!editing && (first || state.settings.version !== base || !Object.keys(state.settings.layout).length)) applySaved();
-    health(); render();
+    health(); drawUnits(); render();
   } catch (e) { $("health").className = "bad"; $("health").textContent = `Dashboard unreachable: ${e.message}`; }
   setTimeout(loop, 5000);
 }

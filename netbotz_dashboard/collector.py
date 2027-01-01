@@ -49,6 +49,7 @@ class Collector:
         self._pruned = 0
         self.network, self._alerter = network, alerter
         self.cameras: list[Camera] = []
+        self.pods: dict[str, tuple[str, int | None]] = {}
         self.product: dict[str, str] = {}
         self.sounds: list[Sound] = []
         self._details_read = 0
@@ -91,6 +92,7 @@ class Collector:
         if not self.cameras:
             # Before recording: a motion start is reported as new only once.
             self.cameras = self._client.cameras()
+        self.pods = reading.pods
         started = self._store.record(reading.sensors, reading.alerting, offset, now)
         enclosure = {s.id: s.enclosure for s in reading.sensors}
         for sensor, event_ms in started:
@@ -106,6 +108,7 @@ class Collector:
         anything else. Tried again with the next refresh."""
         self._details_read = now
         try:
+            self.cameras = self._client.cameras() or self.cameras
             self.product = self._client.product()
             self.sounds = self._client.sounds()
         except ApplianceError as exc:
@@ -138,6 +141,11 @@ class Collector:
                 log.exception("network poll failed")
             self._stop.wait(NETWORK_SECONDS)
 
+    def connected(self, camera: Camera) -> bool:
+        """False only if the appliance says so: without a camera it still sends
+        a picture, a test pattern."""
+        return self.pods.get(camera.enclosure, ("", None))[1] not in (0, 1)
+
     def _snapshot(self, sensor: str, enclosure: str, event_ms: int) -> None:
         """Best effort: the picture is from when motion was noticed, which can
         be a few seconds after it started."""
@@ -145,6 +153,8 @@ class Collector:
         if camera is None:
             return
         taken = self._now()
+        if not self.connected(camera):
+            return self._store.add_snapshot(sensor, event_ms, taken, None, "camera disconnected")
         name = f"{event_ms}-{camera.id}.jpg"
         try:
             res = SNAPSHOT_RES if SNAPSHOT_RES in camera.resolutions else camera.resolutions[0]
@@ -172,7 +182,9 @@ class Collector:
     def check_alerts(self) -> None:
         if self._alerter:
             try:
-                self._alerter.tick(self._now(), self._fresh)
+                current = self.error is None and self.last_ok is not None
+                current = current and self._now() - (self.last_ok or 0) < 60_000
+                self._alerter.tick(self._now(), self._fresh, self.pods if current else None)
             except Exception:
                 log.exception("checking warning levels failed")
 

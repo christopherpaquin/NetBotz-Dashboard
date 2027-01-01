@@ -226,3 +226,18 @@ def test_motion_is_kept_for_the_next_poll_if_the_camera_list_fails(rig):
     world["now"] += 5000
     c.poll_once()
     assert motions(store)[0]["file"]
+
+
+def test_no_picture_is_taken_while_the_camera_pod_is_disconnected(rig):
+    world, fake, store, make, _ = rig
+    fake.events.append((NOW - 1000, 1.0))
+    read = fake.read
+
+    def unplugged(start, end):
+        reading = read(start, end)
+        reading.pods = {"nbOwlEnc_0": ("Camera Pod", 0)}
+        return reading
+
+    fake.read = unplugged
+    make().poll_once()
+    assert motions(store)[0]["error"] == "camera disconnected" and fake.frames == 0

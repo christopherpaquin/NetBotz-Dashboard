@@ -41,3 +41,9 @@
 **Decision:** They can, through /xmlWrite. Documented, but not in the dashboard yet.
 **Why:** A settings page needs its own password, old and new values side by side, and a read-back. Password fields read as blank, so a naive read-modify-write of SNMP or mail settings could erase them.
 **Progress:** NTP and location notes written and restored on a real unit.
+
+## 2027-01-01 15:35
+**Task:** Several units, disconnected pods, and clearer documentation.
+**Decision:** One database and settings file per unit instead of a device column in shared tables. One page per unit plus an overview, as the owner chose.
+**Why:** The existing history needs no conversion, and units cannot affect each other. The README now answers what people ask, such as how to change the password and whether reinstalling deletes data.
+**Progress:** Tested with one real and one simulated unit.

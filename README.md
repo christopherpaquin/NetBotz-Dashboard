@@ -1,203 +1,291 @@
 # 📡 NetBotz Dashboard
 
-![License](https://img.shields.io/badge/license-Apache--2.0-blue)
-![Tested on](https://img.shields.io/badge/tested%20on-Ubuntu%2026.04-orange)
-![Python](https://img.shields.io/badge/python-3.9%2B-blue)
+[![CI](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/ci.yaml/badge.svg)](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/ci.yaml)
+[![Trivy](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/trivy-scan.yaml/badge.svg)](https://github.com/christopherpaquin/NetBotz-Dashboard/actions/workflows/trivy-scan.yaml)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+![Tested on](https://img.shields.io/badge/tested%20on-Ubuntu%2026.04-E95420?logo=ubuntu&logoColor=white)
 
-A modern web dashboard that gives APC NetBotz appliances a second life, without
-the old Java client.
+![Python](https://img.shields.io/badge/Python-3.9%2B-3776AB?logo=python&logoColor=white)
+![JavaScript](https://img.shields.io/badge/JavaScript-no%20framework-F7DF1E?logo=javascript&logoColor=black)
+![SQLite](https://img.shields.io/badge/SQLite-history-003B57?logo=sqlite&logoColor=white)
+![systemd](https://img.shields.io/badge/systemd-user%20service-30D475?logo=linux&logoColor=white)
+![SNMP](https://img.shields.io/badge/SNMP-v1%20%7C%20v2c-555555)
+![Slack](https://img.shields.io/badge/Slack-alerts-4A154B)
+![Dependencies](https://img.shields.io/badge/Python%20packages%20needed-none-brightgreen)
+
+A modern web dashboard that gives APC NetBotz monitors a second life, without
+the old Java program.
 
 ![The dashboard, showing readings, graphs, gauges, speaker, and network widgets](docs/dashboard.png)
 
-- [Overview](#-overview)
-- [Requirements](#-requirements)
-- [Architecture](#-architecture)
-- [Installation](#-installation)
-- [Usage](#-usage)
-- [Configuration](#-configuration)
+- [What it does](#-what-it-does)
+- [What you need](#-what-you-need)
+- [Install](#-install)
+- [Use the page](#-use-the-page)
+- [Change settings](#-change-settings)
+- [Change the web password](#-change-the-web-password)
 - [Alerts](#-alerts)
-- [Sensors](#-sensors)
-- [Other models](#-other-models)
-- [Troubleshooting](#-troubleshooting)
+- [More than one NetBotz](#-more-than-one-netbotz)
+- [Update, restart, and back up](#-update-restart-and-back-up)
+- [When something is wrong](#-when-something-is-wrong)
+- [Will it work with my model?](#-will-it-work-with-my-model)
 - [Security](#-security)
 - [Uninstall](#-uninstall)
-- [License](#-license)
+- [How it works](#-how-it-works)
 
 ---
 
-## 🎯 Overview
+## 🎯 What it does
 
 | Feature | Status |
 | --- | --- |
-| Live camera, rotated or mirrored | ✅ |
-| Readings, graphs, zoom, and CSV export | ✅ |
-| A year of history by default | ✅ |
+| Live camera, which you can rotate or mirror | ✅ |
+| Readings, gauges, and graphs you can zoom and download | ✅ |
+| A year of history, although a NetBotz itself keeps only hours | ✅ |
 | Motion timeline with pictures | ✅ |
-| Drag-and-drop layout, shared by everyone | ✅ |
-| Celsius/Fahrenheit, clock, date, and time zone | ✅ |
-| Ten themes, including high contrast | ✅ |
+| Warning levels and Slack messages | ✅ |
+| Several NetBotz units, with a page for each and an overview | ✅ |
+| Layout you arrange by dragging, and ten color themes | ✅ |
 | Network speed and traffic, using SNMP | ✅ Optional |
-| Warning levels, gauges, and Slack alerts | ✅ |
-| Play a test sound on the appliance's speaker | ✅ |
-| Changing appliance settings | ❌ By design |
-
-| Appliance | Status |
-| --- | --- |
-| Rack Monitor 450, firmware 4.6.4 | ✅ Tested |
-| Anything else | ⚠️ Unknown, see [Other models](#-other-models) |
+| Play a test sound on the NetBotz's speaker | ✅ |
+| Change settings in the NetBotz itself | ❌ Not yet |
 
 This project is not affiliated with APC or Schneider Electric.
 
 ---
 
-## 📋 Requirements
+## 📋 What you need
 
-- Linux with systemd, Python 3.9 or newer, and OpenSSL. No Python packages.
-- A login for the appliance.
+- A NetBotz on your network, and a login for it.
+- A Linux computer that is always on, with systemd, Python 3.9 or newer, and
+  OpenSSL. You do not need root or any Python packages.
 
 ---
 
-## 🧭 Architecture
+## 🚀 Install
 
-```text
-┌──────────┐  HTTPS, read-only  ┌───────────────────┐  HTTPS + login  ┌─────────┐
-│ NetBotz  │ ◄───────────────── │ netbotz-dashboard │ ◄────────────── │ Browser │
-└──────────┘   + optional SNMP  └─────────┬─────────┘                 └─────────┘
-                                          │
-                         history.sqlite3, snapshots/, dashboard.conf
+- [ ] Get the files and run the installer. It asks for the address and login of
+      your NetBotz.
+
+  ```bash
+  git clone https://github.com/christopherpaquin/NetBotz-Dashboard.git
+  cd NetBotz-Dashboard
+  ./install.sh
+  ```
+
+- [ ] Open the address it prints. Your browser warns you once, because the
+      dashboard makes its own certificate.
+- [ ] Log in as `admin`. The password is `DASHBOARD_PASSWORD` in the file `.env`.
+- [ ] Keep it running after you log out of the computer:
+
+  ```bash
+  sudo loginctl enable-linger $USER
+  ```
+
+---
+
+## 🖥️ Use the page
+
+| To do this | Do that |
+| --- | --- |
+| Look closer at a sensor or motion | Click its name, then drag over the graph to zoom |
+| Move or resize things | Press **Edit** and drag. Everything snaps to a grid |
+| Make two widgets the same size | In **Edit**, use the size menu on the widget |
+| Add a gauge, graph, or list | **Edit**, then **Add widget** |
+| Change °F or °C, clock, theme, or camera angle | **Edit**, then **Settings** |
+| Keep your changes | **Save for everyone** |
+
+The layout is shared: everyone who logs in sees the same page and can change it.
+Without a mouse, use the arrow keys to move the selected widget, Shift and the
+arrows to resize it, and Delete to remove it.
+
+Every sensor your NetBotz reports appears by itself. **Add widget** also offers
+samples with made-up data, to plan for sensors you do not have yet.
+
+---
+
+## ⚙️ Change settings
+
+There are two kinds of settings, in two files:
+
+| What | File | How to apply it |
+| --- | --- | --- |
+| How the page looks, warning levels, and which messages to send | `~/.config/netbotz-dashboard/dashboard.conf` | Nothing to do: it is read within seconds |
+| Addresses, logins, Slack, SNMP, and how long to keep data | `.env` in this folder | Run `./install.sh` |
+
+Both files explain every setting. You rarely need to open the first one, because
+the web page changes it for you. Each time, it keeps a dated copy of the old
+file, up to ten.
+
+⚠️ After a change in `.env`, restarting the service is **not** enough. The service
+uses a copy, which `./install.sh` makes before it restarts the service.
+
+---
+
+## 🔑 Change the web password
+
+```bash
+./install.sh --set-password
 ```
 
-- [How to query a NetBotz](docs/appliance-api.md) explains the appliance's
-  undocumented web interface, with examples to use in your own scripts.
-- [Requirements and design](docs/requirements.md) explains this program.
+It asks for the new password, saves it in `.env`, and restarts the service. Your
+browser then asks you to log in again. To change the user name too, edit
+`DASHBOARD_USER` in `.env` first.
 
----
-
-## 🚀 Installation
-
-- [ ] Run `./install.sh` and answer the questions.
-- [ ] Open the address it prints. Your browser warns about the self-signed
-      certificate the first time.
-- [ ] Log in with `DASHBOARD_USER` and `DASHBOARD_PASSWORD` from `.env`.
-- [ ] To keep it running after you log out: `sudo loginctl enable-linger $USER`
-
-Run `./install.sh` again after an update or after editing `.env`. To install
-without questions, fill in `.env` first (copy `.env-template`).
-
----
-
-## 🖥️ Usage
-
-- Click a sensor or **Motion** for a closer look, then drag to zoom.
-- Press **Edit** to move, resize, add, or remove widgets and to change units.
-  **Save for everyone** writes `dashboard.conf`.
-- While editing, everything snaps to a 12-column grid. The size menu on each
-  widget can copy the exact size of another one.
-- The **Speakers** widget plays an audio alert that is already set up on the
-  appliance. Without one, create a *Play Audio Alert* action in Advanced View.
-- With a keyboard: arrow keys move the selected widget, Shift and arrows resize
-  it, and Delete removes it.
-
----
-
-## ⚙️ Configuration
-
-| File | Holds | Applied |
-| --- | --- | --- |
-| `~/.config/netbotz-dashboard/dashboard.conf` | Units, camera, and layout | Within seconds |
-| `.env` in this folder | Connection, logins, and retention | By `./install.sh` |
-
-Both files explain their own settings. Each save from the web page first copies
-`dashboard.conf` to a dated backup; the last 10 are kept.
+This is the password of the dashboard. If you change the password **in the
+NetBotz**, put the new one in `.env` as `NETBOTZ_PASSWORD` and run
+`./install.sh`.
 
 ---
 
 ## 🔔 Alerts
 
-Press **Edit**, then **Warning levels**, to say when a sensor is a problem. Add
-gauges and the **Alerts** list with **Add widget**.
-
-For Slack messages, create an
-[incoming webhook](https://api.slack.com/messaging/webhooks), put it in `.env` as
-`SLACK_WEBHOOK_URL`, run `./install.sh`, then press **Send test** in the Alerts
-widget. **Choose alerts** in the same widget turns messages on or off, all at once
-or for each sensor.
+1. Press **Edit**, then **Warning levels**, and say when a sensor is a problem.
+2. Add the **Alerts** list with **Add widget**, and save.
+3. For Slack, create an
+   [incoming webhook](https://api.slack.com/messaging/webhooks), put it in `.env`
+   as `SLACK_WEBHOOK_URL`, and run `./install.sh`.
+4. In the Alerts list, press **Send test**. **Choose alerts** turns messages on or
+   off.
 
 | You get a message when | After |
 | --- | --- |
 | A number passes a limit, gets worse, or recovers | 1 minute past the limit |
-| A door, leak, or similar sensor enters or leaves its bad state | The next poll |
-| The NetBotz stops answering, and when it is back | 5 minutes without data |
+| A door, leak, or similar sensor enters or leaves its bad state | The next reading |
+| A camera or sensor pod is disconnected, and when it is back | 1 minute |
+| A NetBotz stops answering, and when it is back | 5 minutes |
 
-- ⚠️ This is a convenience, not a safety system. It cannot warn you when the
-  computer it runs on, your network, or Slack is down.
+⚠️ This is a convenience, not a safety system:
+
+- It cannot warn you when its own computer, your network, or Slack is down.
 - A sensor that loses its reading keeps its last level.
-- A state that comes and goes between two polls can be missed.
-- Unsent messages are retried for a day. In rare cases one arrives twice, with
-  the same alert number.
+- A state that comes and goes between two readings can be missed.
+- Unsent messages are tried again for a day. Rarely, one arrives twice, with the
+  same alert number.
 
 ---
 
-## 🌡️ Sensors
+## 🏢 More than one NetBotz
 
-Every sensor the appliance reports appears by itself. Under **Edit**, **Add
-widget** also has sample modules with made-up data for sensors you do not have.
+```bash
+./install.sh --add-device server-room
+```
 
-Network widgets need `SNMP_COMMUNITY` in `.env`, and SNMP v1 or v2c turned on in
-the appliance. Traffic updates about every 30 seconds, because the appliance
-refreshes its own counters slowly.
+Choose any short name, in lower-case letters, digits, and dashes. The installer
+asks for the address and login.
+
+You then get a page for each NetBotz, and an **Overview** of all of them as the
+first page. Each has its own history, layout, warning levels, and message
+choices. Units, clock, and theme are shared.
+
+| To do this | Do that |
+| --- | --- |
+| Change its address, login, or name | Edit `devices/server-room.env`, then run `./install.sh` |
+| Name your first NetBotz | Set `DEVICE_NAME` in `.env`, then run `./install.sh` |
+| Stop watching one | `./install.sh --remove-device server-room` |
+
+Removing a NetBotz keeps its history and layout. They come back if you add the
+same short name again.
 
 ---
 
-## 🧪 Other models
+## 🔄 Update, restart, and back up
 
-Only the Rack Monitor 450 (NBRK0450) has been tested. Others may work if their
-web page answers this, which asks for a login and then returns XML:
+| To do this | Run this |
+| --- | --- |
+| Update to the newest version | `git pull && ./install.sh` |
+| Restart | `systemctl --user restart netbotz-dashboard` |
+| Stop, or start | `systemctl --user stop netbotz-dashboard`, or `start` |
+| See the log | `journalctl --user -u netbotz-dashboard -n 50` |
+| Check that data arrives | `./healthcheck.sh` |
+
+✅ **Running `./install.sh` again never deletes your history, pictures, or
+layout.** The dashboard even fetches what it missed while it restarted.
+
+To back up, stop the service and copy these:
+
+| What | Where |
+| --- | --- |
+| History and motion pictures | `~/.local/share/netbotz-dashboard` |
+| Layout and warning levels | `~/.config/netbotz-dashboard` |
+| Logins | `.env` and `devices/` in this folder. Keep the copy private |
+
+---
+
+## 🔧 When something is wrong
+
+Run `./healthcheck.sh` first. Then look at the message on the page or in the log:
+
+| Message | What to do |
+| --- | --- |
+| The camera pod is disconnected | Check its USB cable at both ends |
+| Connection reset by peer | The NetBotz's own web server may be stuck. Turn its power off and on |
+| Appliance rejected the login | Correct the login in `.env`, then run `./install.sh` |
+| Appliance certificate changed | If you changed it, run `./install.sh --trust-new-certificate` |
+| No SNMP answer | Check `SNMP_COMMUNITY` and `SNMP_VERSION` in `.env` |
+| Slack answered HTTP 404 | The webhook was deleted. Create a new one |
+
+---
+
+## 🧪 Will it work with my model?
+
+| Model | Status |
+| --- | --- |
+| Rack Monitor 450 (NBRK0450), firmware 4.6.4 | ✅ Works |
+| All others | ❓ Nobody has tried yet |
+
+It may work if this address asks for a login and then shows XML:
 
 ```text
 https://YOUR-NETBOTZ/xmlQuery.priv?QUERY=<variable-query/>
 ```
 
-Please open an issue to say whether yours works, with its model and firmware.
-Do not post passwords, pictures, or full XML answers: those can contain your
-settings.
-
----
-
-## 🔧 Troubleshooting
-
-- [ ] `./healthcheck.sh` says whether fresh data is arriving.
-- [ ] `journalctl --user -u netbotz-dashboard -n 50` shows the log.
-
-| Message | Meaning |
-| --- | --- |
-| ⚠️ Connection reset by peer | The appliance's web server may be stuck. Power-cycle it. |
-| ⚠️ Appliance rejected the login | Fix `.env`, then run `./install.sh`. |
-| ⚠️ Appliance certificate changed | If you changed it, run `./install.sh --trust-new-certificate`. |
+**Please open an issue and tell us**, with the model and firmware. Do not post
+passwords, pictures, or whole XML answers, because they can show private details.
 
 ---
 
 ## 🔒 Security
 
-- Do not expose this to the internet. It shows a camera.
-- It never changes the appliance's settings. Its only effect there is the test
-  sound; set `SPEAKER_TEST=false` to turn that off.
-- The Slack webhook stays in `.env`. Messages hold sensor names and values, never
-  pictures or addresses.
-- SNMP v1 and v2c send the community name unencrypted. Use a read-only one that
-  is not also a password.
-- Everyone with the dashboard login can change the shared layout.
-- `.env` holds passwords and is ignored by git.
-- Change the appliance's factory password.
+- 🏠 Keep it on your home or office network. It shows a camera.
+- 👥 There is one login, and everyone who has it can change the page.
+- 🔑 Change the NetBotz's factory password.
+- 🤐 Passwords and the Slack webhook are only in `.env` and `devices/`, which git
+  ignores. Slack messages hold names and values, never pictures or addresses.
+- 📖 It never changes settings in the NetBotz. Its only effect there is the test
+  sound, which `SPEAKER_TEST=false` turns off.
+- 📡 SNMP v1 and v2c are not encrypted. Use a read-only community that is not
+  also a password.
 
 ---
 
 ## 🧹 Uninstall
 
-`./uninstall.sh` keeps your settings and history. `./uninstall.sh --purge-data`
-deletes them too.
+| To do this | Run this |
+| --- | --- |
+| Remove the program, but keep your data and settings | `./uninstall.sh` |
+| ⚠️ Delete everything, including all history | `./uninstall.sh --purge-data` |
 
 ---
+
+## 🧭 How it works
+
+```text
+┌───────────┐  HTTPS  ┌───────────────────┐  HTTPS + login  ┌─────────┐
+│ NetBotz 1 │ ◄────── │                   │ ◄────────────── │ Browser │
+├───────────┤  SNMP   │ netbotz-dashboard │                 └─────────┘
+│ NetBotz 2 │ ◄────── │  (your computer)  │  alerts         ┌─────────┐
+└───────────┘         └─────────┬─────────┘ ──────────────► │  Slack  │
+                                │                           └─────────┘
+                       history and pictures
+```
+
+Every 5 seconds it asks each NetBotz what changed, and stores it.
+
+- 🔎 [How to query a NetBotz](docs/appliance-api.md): the undocumented web
+  interface, with examples for your own scripts.
+- 🏗️ [Design](docs/requirements.md): the choices behind this program.
+- 📓 [Worklog](WORKLOG.md): why things changed.
 
 ## 📄 License
 

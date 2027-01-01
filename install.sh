@@ -3,13 +3,21 @@ set -euo pipefail
 
 usage() {
   cat << 'EOF'
-Usage: ./install.sh [--trust-new-certificate] [--help]
+Usage: ./install.sh [OPTION]
 
 Installs or updates the NetBotz dashboard as a systemd user service. Needs no
-root. Safe to run again: it redeploys with the current .env.
+root. Safe to run again: it redeploys with the current settings and restarts
+the service.
 
-  --trust-new-certificate  Accept the appliance's current certificate. Use this
-                           only if you changed the certificate yourself.
+  --add-device ID     Add another NetBotz. ID is a short name for files and web
+                      addresses, such as server-room.
+  --remove-device ID  Stop watching a NetBotz. Its history and page layout stay,
+                      and come back if you add the same ID again.
+  --set-password      Change the password of the dashboard's web page.
+  --trust-new-certificate[=ID]
+                      Accept the current certificate of the first NetBotz, or of
+                      the one named. Only if you changed it yourself.
+  --help
 EOF
 }
 
@@ -18,10 +26,23 @@ die() {
   exit "${2:-1}"
 }
 
-trust=()
-for arg in "$@"; do
-  case "$arg" in
-    --trust-new-certificate) trust=(--trust-new-certificate) ;;
+action=install
+device=""
+trust=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --add-device | --remove-device)
+      [[ $# -ge 2 && "$action" == install ]] || {
+        usage >&2
+        exit 2
+      }
+      action="${1#--}"
+      device="${2:-empty ID}"
+      shift
+      ;;
+    --set-password) action=set-password ;;
+    --trust-new-certificate) trust=main ;;
+    --trust-new-certificate=*) trust="${1#*=}" ;;
     -h | --help)
       usage
       exit 0
@@ -31,7 +52,13 @@ for arg in "$@"; do
       exit 2
       ;;
   esac
+  shift
 done
+for id in "$device" "$trust"; do
+  [[ -z "$id" || "$id" =~ ^[a-z0-9][a-z0-9-]{0,31}$ ]] ||
+    die "an ID has 1 to 32 lower-case letters, digits, and dashes" 2
+done
+[[ "$device" != main && "$device" != overview ]] || die "$device is a reserved ID" 2
 
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 name=netbotz-dashboard
@@ -57,7 +84,36 @@ chmod 600 "$env_file"
 ask=()
 [[ -t 0 ]] && ask=(--ask)
 cd "$repo"
-python3 -m netbotz_dashboard.setup_env "$env_file" "$config_dir" "${ask[@]}" "${trust[@]}"
+
+setup() { python3 -m netbotz_dashboard.setup_env "$@" "${ask[@]}"; }
+trusted() { [[ "$trust" != "$1" ]] || echo --trust-new-certificate; }
+
+[[ "$action" != set-password ]] || python3 -m netbotz_dashboard.setup_env "$env_file" --set-password
+case "$action" in
+  add-device)
+    [[ ! -e "devices/$device.env" ]] || die "$device exists already: edit devices/$device.env"
+    mkdir -p devices
+    cp .env-device-template "devices/$device.env"
+    if ! setup "devices/$device.env" --device; then
+      rm -f "devices/$device.env" "devices/$device.env.tmp"
+      die "$device was not added"
+    fi
+    ;;
+  remove-device)
+    [[ -e "devices/$device.env" ]] || die "there is no device $device"
+    rm "devices/$device.env"
+    ;;
+esac
+[[ -z "$trust" || "$trust" == main || -e "devices/$trust.env" ]] || die "there is no device $trust"
+for file in devices/*.env; do
+  [[ -e "$file" ]] || continue
+  chmod 600 "$file"
+  # shellcheck disable=SC2046 # one option or nothing
+  setup "$file" --device $(trusted "$(basename "$file" .env)")
+done
+# Last, because this also checks all files together.
+# shellcheck disable=SC2046
+setup "$env_file" "$config_dir" $(trusted main)
 
 setting() {
   python3 - "$env_file" "$1" << 'EOF'
@@ -85,6 +141,11 @@ mkdir -p "$staging/netbotz_dashboard/static"
 cp netbotz_dashboard/*.py "$staging/netbotz_dashboard/"
 cp netbotz_dashboard/static/* "$staging/netbotz_dashboard/static/"
 install -m 600 "$env_file" "$config_dir/config.env"
+rm -rf "$config_dir/devices"
+mkdir "$config_dir/devices"
+for file in devices/*.env; do
+  [[ ! -e "$file" ]] || install -m 600 "$file" "$config_dir/devices/"
+done
 [[ -e "$config_dir/dashboard.conf" ]] || install -m 600 dashboard.conf-example "$config_dir/dashboard.conf"
 install -m 644 systemd/netbotz-dashboard.service "$unit_dir/$name.service"
 

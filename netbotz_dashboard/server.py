@@ -24,8 +24,8 @@ from typing import Any
 from .alerts import DeliveryError, Sender
 from .client import ApplianceError, Client
 from .collector import Collector
-from .config import Config
-from .settings import Conflict, Settings
+from .config import OVERVIEW, Config, Device
+from .settings import Conflict, PageSettings, Settings
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -37,30 +37,171 @@ ASSETS = {
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
 SNAPSHOT_RE = re.compile(r"/snapshots/(\d+-[A-Za-z0-9_\-]+\.jpg)")
-CAMERA_RE = re.compile(r"/camera/([A-Za-z0-9_.\-]+)\.jpg")
+CAMERA_RE = re.compile(r"/camera/([A-Za-z0-9_.\-]+(?:@[a-z0-9-]+)?)\.jpg")
+UNIT_RE = re.compile(r"/d/([a-z0-9-]{1,32})(/.*)?")
 MAX_RANGE_MS = 3660 * 86_400_000
 MAX_BODY = 64 * 1024
 
 
+class NotFound(Exception):
+    """No such thing on this page."""
+
+
 class App:
+    """One unit and its page."""
+
     def __init__(
         self,
-        config: Config,
+        device: Device,
         client: Client,
         store: Store,
         collector: Collector,
-        settings: Settings,
+        settings: Settings | PageSettings,
         sender: Sender | None = None,
     ) -> None:
-        self.config, self.client = config, client
+        self.device, self.client = device, client
         self.store, self.collector = store, collector
         self.settings, self.sender = settings, sender
         self._test_lock = threading.Lock()
         self._tested = 0.0
+        self.snapshot_dir = device.data_dir / "snapshots"
+
+    @property
+    def name(self) -> str:
+        return self.device.name or self.collector.product.get("model") or "NetBotz"
+
+    def locate(self, reference: str) -> tuple[App, str]:
+        """The unit that a sensor or camera id belongs to, and its id there."""
+        return self, reference
+
+    def summary(self) -> dict[str, Any]:
+        levels = self.store.alert_levels()
+        return {
+            "id": self.device.id,
+            "name": self.name,
+            "model": self.collector.product.get("model", ""),
+            "ok": self.collector.status()["ok"],
+            "level": max(levels.values(), default=0),
+        }
+
+    def test_alert(self) -> None:
+        if self.sender is None:
+            raise ValueError("SLACK_WEBHOOK_URL is not set in .env")
+        with self._test_lock:
+            if time.monotonic() - self._tested < 10 and self._tested:
+                raise ValueError("wait a few seconds between tests")
+            self._tested = time.monotonic()
+        self.sender.test()
+
+    def status(self) -> dict[str, Any]:
+        collector = self.collector
+        return {
+            "page": self.device.id,
+            "name": self.device.name,
+            "settings": self.settings.current(),
+            "now": time.time_ns() // 1_000_000,
+            "appliance": collector.status(),
+            "cameras": [
+                {
+                    "id": c.id,
+                    "label": c.label,
+                    "resolutions": c.resolutions,
+                    "connected": collector.connected(c),
+                }
+                for c in collector.cameras
+            ],
+            "pods": {k: {"label": v[0], "state": v[1]} for k, v in collector.pods.items()},
+            "sensors": self.store.sensors(),
+            "product": collector.product,
+            "network": collector.network.status if collector.network else None,
+            "alerts": {
+                "levels": self.store.alert_levels(),
+                "recent": self.store.recent_alerts(),
+                "slack": self.sender is not None,
+                "error": self.sender.error if self.sender else None,
+            },
+            "speaker": {
+                "sounds": [{"id": s.id, "label": s.label} for s in collector.sounds]
+                if self.device.speaker_test
+                else [],
+                "tests": self.store.sound_tests(),
+            },
+        }
+
+
+class Overview:
+    """The page about all units. Ids on it end in @ and the unit's id."""
+
+    def __init__(self, apps: dict[str, App], settings: PageSettings) -> None:
+        self._apps, self.settings = apps, settings
+
+    def locate(self, reference: str) -> tuple[App, str]:
+        local, _, unit = reference.rpartition("@")
+        if unit not in self._apps or not local:
+            raise NotFound
+        return self._apps[unit], local
+
+    def status(self) -> dict[str, Any]:
+        settings = {**self.settings.current(), "levels": {}}
+        cameras, sensors, pods, levels, recent, errors = [], [], {}, {}, [], []
+        offline = []
+        for unit, app in self._apps.items():
+            one = app.status()
+            if not one["appliance"]["ok"]:
+                offline.append(app.name)
+            look = one["settings"]["camera"]
+            for c in one["cameras"]:
+                label = f"{app.name}: {c['label']}"
+                turn = {"rotate": look["rotate"], "flip": look["flip"]}
+                cameras.append({**c, **turn, "id": f"{c['id']}@{unit}", "label": label})
+            for s in one["sensors"]:
+                sensors.append(
+                    {**s, "id": f"{s['id']}@{unit}", "label": f"{app.name}: {s['label']}"}
+                )
+            pods.update({f"{k}@{unit}": p for k, p in one["pods"].items()})
+            levels.update({f"{k}@{unit}": v for k, v in one["alerts"]["levels"].items()})
+            settings["levels"].update(
+                {f"{k}@{unit}": v for k, v in one["settings"]["levels"].items()}
+            )
+            for a in one["alerts"]["recent"]:
+                recent.append({**a, "label": f"{app.name}: {a['label']}"})
+            if one["alerts"]["error"]:
+                errors.append(one["alerts"]["error"])
+        now = time.time_ns() // 1_000_000
+        problem = f"no answer from {', '.join(offline)}" if offline else None
+        return {
+            "page": OVERVIEW,
+            "name": "Overview",
+            "settings": settings,
+            "now": now,
+            "appliance": {
+                "ok": not offline, "error": problem, "last_ok": now, "clock_offset_ms": None,
+            },
+            "cameras": cameras,
+            "pods": pods,
+            "sensors": sensors,
+            "product": {},
+            "network": None,
+            "alerts": {
+                "levels": levels,
+                "recent": sorted(recent, key=lambda a: a["ms"], reverse=True)[:50],
+                "slack": any(a.sender for a in self._apps.values()),
+                "error": errors[0] if errors else None,
+            },
+            "speaker": {"sounds": [], "tests": []},
+        }  # fmt: skip
+
+
+class Site:
+    """All pages, and the login that they share."""
+
+    def __init__(self, config: Config, apps: list[App], overview: PageSettings) -> None:
+        self.config = config
+        self.apps = {a.device.id: a for a in apps}
+        self.overview = Overview(self.apps, overview) if len(apps) > 1 else None
         # Lets open pages notice an update and reload themselves.
         files = b"".join((STATIC / name).read_bytes() for name, _ in ASSETS.values())
-        self.build = hashlib.sha256(files).hexdigest()[:12]
-        self.snapshot_dir = config.data_dir / "snapshots"
+        self.build = hashlib.sha256(files + repr(sorted(self.apps)).encode()).hexdigest()[:12]
 
     def authorized(self, header: str | None) -> bool:
         scheme, _, token = (header or "").partition(" ")
@@ -73,45 +214,25 @@ class App:
         wanted = f"{self.config.dash_user}:{self.config.dash_password}".encode()
         return hmac.compare_digest(given, wanted)
 
-    def test_alert(self) -> None:
-        if self.sender is None:
-            raise ValueError("SLACK_WEBHOOK_URL is not set in .env")
-        with self._test_lock:
-            if time.monotonic() - self._tested < 10 and self._tested:
-                raise ValueError("wait a few seconds between tests")
-            self._tested = time.monotonic()
-        self.sender.test()
+    def find(self, path: str) -> tuple[App | Overview, str]:
+        """The page for a path, and the rest of the path within that page."""
+        if match := UNIT_RE.fullmatch(path):
+            if match[1] not in self.apps:
+                raise NotFound
+            return self.apps[match[1]], match[2] or ""
+        return self.overview or next(iter(self.apps.values())), path
 
-    def status(self) -> dict[str, Any]:
-        return {
-            "build": self.build,
-            "settings": self.settings.current(),
-            "now": time.time_ns() // 1_000_000,
-            "appliance": self.collector.status(),
-            "cameras": [
-                {"id": c.id, "label": c.label, "resolutions": c.resolutions}
-                for c in self.collector.cameras
-            ],
-            "sensors": self.store.sensors(),
-            "product": self.collector.product,
-            "network": self.collector.network.status if self.collector.network else None,
-            "alerts": {
-                "levels": self.store.alert_levels(),
-                "recent": self.store.recent_alerts(),
-                "slack": self.sender is not None,
-                "error": self.sender.error if self.sender else None,
-            },
-            "speaker": {
-                "sounds": [{"id": s.id, "label": s.label} for s in self.collector.sounds]
-                if self.config.speaker_test
-                else [],
-                "tests": self.store.sound_tests(),
-            },
-        }
+    def status(self, page: App | Overview) -> dict[str, Any]:
+        units = [a.summary() for a in self.apps.values()] if self.overview else []
+        return {**page.status(), "build": self.build, "units": units}
+
+    def health(self) -> dict[str, Any]:
+        answering = sum(a.collector.status()["ok"] for a in self.apps.values())
+        return {"ok": answering == len(self.apps), "answering": answering, "units": len(self.apps)}
 
 
 class Handler(BaseHTTPRequestHandler):
-    app: App
+    site: Site
     timeout = 30
     server_version = "netbotz-dashboard"
     sys_version = ""
@@ -142,6 +263,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         try:
             self._route()
+        except NotFound:
+            self._json({"error": "not found"}, 404)
         except (ConnectionError, TimeoutError, ssl.SSLError):
             self.close_connection = True
         except ApplianceError as exc:
@@ -155,12 +278,20 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         self._change({"/api/speaker-test": self._play, "/api/alert-test": self._test_alert})
 
-    def _change(self, actions: dict[str, Callable[[dict[str, Any]], None]]) -> None:
+    def _change(self, actions: dict[str, Callable[[Any, dict[str, Any]], None]]) -> None:
         try:
-            action = actions.get(urllib.parse.urlsplit(self.path).path)
+            try:
+                page, path = self.site.find(urllib.parse.urlsplit(self.path).path)
+                action = actions.get(path)
+            except NotFound:
+                page = action = None
+            # Only settings can be changed on the overview. The other actions
+            # belong to one unit, so they are on that unit's page.
+            if isinstance(page, Overview) and action != self._save:
+                action = None
             body = self._body(action is not None)
             if action and body is not None:
-                action(body)
+                action(page, body)
         except (ConnectionError, TimeoutError, ssl.SSLError):
             self.close_connection = True
         except ApplianceError as exc:
@@ -196,38 +327,38 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return body
 
-    def _play(self, body: dict[str, Any]) -> None:
-        if not self.app.config.speaker_test:
+    def _play(self, app: App, body: dict[str, Any]) -> None:
+        if not app.device.speaker_test:
             return self._json({"error": "speaker tests are turned off"}, 403)
         try:
-            self.app.collector.play(str(body.get("sound")))
+            app.collector.play(str(body.get("sound")))
         except ValueError as exc:
             return self._json({"error": str(exc)}, 409)
-        self._json({"tests": self.app.store.sound_tests()})
+        self._json({"tests": app.store.sound_tests()})
 
-    def _test_alert(self, body: dict[str, Any]) -> None:
+    def _test_alert(self, app: App, body: dict[str, Any]) -> None:
         try:
-            self.app.test_alert()
+            app.test_alert()
         except ValueError as exc:
             return self._json({"error": str(exc)}, 409)
         except DeliveryError as exc:
             return self._json({"error": str(exc)}, 502)
         self._json({"ok": True})
 
-    def _save(self, body: dict[str, Any]) -> None:
+    def _save(self, app: App | Overview, body: dict[str, Any]) -> None:
         try:
-            self.app.settings.save(body.get("settings"), str(body.get("version")))
+            app.settings.save(body.get("settings"), str(body.get("version")))
         except Conflict as exc:
             return self._json({"error": str(exc)}, 409)
         except ValueError as exc:  # includes SettingsError
             return self._json({"error": str(exc)}, 400)
         except OSError as exc:
             log.error("cannot save settings: %s", exc)
-            return self._json({"error": "could not write dashboard.conf"}, 500)
-        self._json(self.app.settings.current())
+            return self._json({"error": "could not write the settings file"}, 500)
+        self._json(app.settings.current())
 
     def _login(self) -> bool:
-        if self.app.authorized(self.headers.get("Authorization")):
+        if self.site.authorized(self.headers.get("Authorization")):
             return True
         if self.headers.get("Authorization"):
             time.sleep(1)
@@ -248,11 +379,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ValueError("time range is too short or too long")
         return start, end
 
-    def _export(self, sensor: str, start: int, end: int) -> None:
+    def _export(self, app: App, sensor: str, start: int, end: int) -> None:
         text = io.StringIO()
         writer = csv.writer(text)
         writer.writerow(["time_utc", "value"])
-        for ms, value in self.app.store.raw(sensor, start, end):
+        for ms, value in app.store.raw(sensor, start, end):
             stamp = datetime.fromtimestamp(ms / 1000, timezone.utc).isoformat(timespec="seconds")
             writer.writerow([stamp, "" if value is None else value])
         self._send(
@@ -263,26 +394,31 @@ class Handler(BaseHTTPRequestHandler):
     def _route(self) -> None:
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/healthz":
-            healthy = self.app.collector.status()["ok"]
-            return self._json({"ok": healthy}, 200 if healthy else 503)
+            health = self.site.health()
+            return self._json(health, 200 if health["ok"] else 503)
         if not self._login():
             return None
         query = dict(urllib.parse.parse_qsl(url.query))
-        if url.path in ASSETS:
-            name, kind = ASSETS[url.path]
+        page, path = self.site.find(url.path)
+        if not path:  # the page's own links need the final slash
+            return self._send(302, b"", "text/plain", Location=url.path + "/")
+        if path in ASSETS:
+            name, kind = ASSETS[path]
             return self._send(200, (STATIC / name).read_bytes(), kind)
-        if url.path == "/api/status":
-            return self._json(self.app.status())
-        if url.path in ("/api/history", "/api/motion", "/api/export.csv"):
+        if path == "/api/status":
+            return self._json(self.site.status(page))
+        if path in ("/api/history", "/api/motion", "/api/export.csv"):
             start, end = self._range(query)
-            sensor = query.get("sensor", "")
-            if url.path == "/api/motion":
-                events = self.app.store.motion(start, end)
+            if path == "/api/motion":
+                if isinstance(page, Overview):
+                    raise NotFound
+                events = page.store.motion(start, end)
                 return self._json({"start": start, "end": end, "events": events})
-            if url.path == "/api/export.csv":
-                return self._export(sensor, start, end)
-            if self.app.store.has_states(sensor):
-                points, truncated = self.app.store.changes(sensor, start, end)
+            app, sensor = page.locate(query.get("sensor", ""))
+            if path == "/api/export.csv":
+                return self._export(app, sensor, start, end)
+            if app.store.has_states(sensor):
+                points, truncated = app.store.changes(sensor, start, end)
                 return self._json(
                     {"start": start, "end": end, "points": points, "truncated": truncated}
                 )
@@ -290,34 +426,37 @@ class Handler(BaseHTTPRequestHandler):
                 {
                     "start": start,
                     "end": end,
-                    "points": self.app.store.history(sensor, start, end),
-                    "stats": self.app.store.stats(sensor, start, end),
+                    "points": app.store.history(sensor, start, end),
+                    "stats": app.store.stats(sensor, start, end),
                 }
             )
-        if match := CAMERA_RE.fullmatch(url.path):
-            camera = next((c for c in self.app.collector.cameras if c.id == match[1]), None)
+        if match := CAMERA_RE.fullmatch(path):
+            app, wanted = page.locate(match[1])
+            camera = next((c for c in app.collector.cameras if c.id == wanted), None)
             if camera is None:
-                return self._json({"error": "no such camera"}, 404)
+                raise NotFound
+            if not app.collector.connected(camera):
+                return self._json({"error": "the camera pod is disconnected"}, 409)
             resolution = query.get("res", camera.resolutions[0])
             if resolution not in camera.resolutions:
                 raise ValueError("unsupported resolution")
-            return self._send(200, self.app.client.frame(camera.id, resolution), "image/jpeg")
-        if match := SNAPSHOT_RE.fullmatch(url.path):
+            return self._send(200, app.client.frame(camera.id, resolution), "image/jpeg")
+        if (match := SNAPSHOT_RE.fullmatch(path)) and isinstance(page, App):
             try:
-                image = (self.app.snapshot_dir / match[1]).read_bytes()
+                image = (page.snapshot_dir / match[1]).read_bytes()
             except FileNotFoundError:
-                return self._json({"error": "no such snapshot"}, 404)
+                raise NotFound from None
             return self._send(200, image, "image/jpeg")
-        return self._json({"error": "not found"}, 404)
+        raise NotFound
 
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, app: App, context: ssl.SSLContext) -> None:
+    def __init__(self, site: Site, context: ssl.SSLContext) -> None:
         self._context = context
-        handler = type("BoundHandler", (Handler,), {"app": app})
-        super().__init__((app.config.bind, app.config.listen_port), handler)
+        handler = type("BoundHandler", (Handler,), {"site": site})
+        super().__init__((site.config.bind, site.config.listen_port), handler)
 
     def finish_request(self, request: Any, client_address: Any) -> None:
         # Runs in the per-connection thread, so a slow handshake blocks nobody.

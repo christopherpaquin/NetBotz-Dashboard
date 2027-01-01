@@ -105,3 +105,7 @@ dialog img { width:100%; margin-top:10px; } dialog form { float:right; } dialog:
 @media (max-width:820px) { .gauge { height:210px; } }
 #messages-list { display:grid; margin:10px 0; } #messages-list label { display:flex; gap:10px; align-items:center; padding:9px 0; border-top:1px solid var(--grid); }
 #messages-list label:first-child { font-weight:600; } #messages-list input { width:20px; height:20px; accent-color:var(--series); } #messages-list .sub { margin-left:auto; } #messages-note { min-height:1.4em; }
+#units { max-width:1500px; margin:auto; padding:0 16px 4px; display:flex; gap:6px; flex-wrap:wrap; }
+#units a { color:var(--ink2); text-decoration:none; padding:6px 12px; border:1px solid var(--grid); border-radius:var(--radius,8px); background:var(--surface); }
+#units a[aria-current] { color:var(--ink); border-color:var(--series); font-weight:600; } #units a:hover { color:var(--ink); }
+.unit-link { color:inherit; } .camera-off { color:#fff; }

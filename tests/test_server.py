@@ -13,8 +13,8 @@ from netbotz_dashboard import server as server_module
 from netbotz_dashboard.client import Client
 from netbotz_dashboard.collector import Collector
 from netbotz_dashboard.config import ConfigError, load
-from netbotz_dashboard.server import App, Server, tls_context
-from netbotz_dashboard.settings import Settings
+from netbotz_dashboard.server import App, Server, Site, tls_context
+from netbotz_dashboard.settings import PageSettings, Settings
 from netbotz_dashboard.setup_env import complete
 from netbotz_dashboard.store import Store
 
@@ -38,8 +38,10 @@ def site(appliance, cert, tmp_path, monkeypatch):
     collector = Collector(c, store, tmp_path / "snapshots")
     appliance.body = document(NOW, motion([(NOW - 9000, 0), (NOW - 1000, 1)]))
     collector.poll_once()
-    app = App(config, c, store, collector, Settings(config.settings_file))
-    server = Server(app, tls_context(config))
+    shared = Settings(config.settings_file)
+    app = App(config.devices[0], c, store, collector, shared)
+    pages = Site(config, [app], PageSettings(shared, config.overview_file))
+    server = Server(pages, tls_context(config))
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def get(path, login="me:pw"):
@@ -56,7 +58,7 @@ def site(appliance, cert, tmp_path, monkeypatch):
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
-    get.app = server.RequestHandlerClass.app
+    get.app, get.site = app, pages
     yield get, collector, tmp_path
     server.shutdown()
     server.server_close()
@@ -109,7 +111,7 @@ def test_health_reflects_fresh_data_without_login(site):
     get, collector, _ = site
     assert get("/healthz", None)[0] == 503
     collector.error, collector.last_ok = None, collector._now()
-    assert get("/healthz", None) == (200, b'{"ok": true}')
+    assert json.loads(get("/healthz", None)[1]) == {"ok": True, "answering": 1, "units": 1}
 
 
 def test_setup_fills_blanks_once_and_keeps_edits(appliance, tmp_path):
@@ -126,7 +128,8 @@ def test_setup_fills_blanks_once_and_keeps_edits(appliance, tmp_path):
     complete(env, tmp_path, ask=False, trust_new=False)
     first = env.read_text()
     config = load(env)
-    assert config.fingerprint == appliance.fingerprint and config.password == tricky
+    unit = config.devices[0]
+    assert unit.fingerprint == appliance.fingerprint and unit.password == tricky
     assert len(config.dash_password) >= 20 and env.stat().st_mode & 0o777 == 0o600
     complete(env, tmp_path, ask=False, trust_new=False)
     assert env.read_text() == first
@@ -190,7 +193,7 @@ def test_speaker_test(site, appliance):
 
 def test_speaker_test_can_be_turned_off(site, appliance):
     app = site[0].app
-    app.config = dataclasses.replace(app.config, speaker_test=False)
+    app.device = dataclasses.replace(app.device, speaker_test=False)
     assert app.status()["speaker"]["sounds"] == []
     assert put("/api/speaker-test", {"sound": "beep"}, method="POST")[0] == 403
     assert not any("testalertact" in r for r in appliance.requests)

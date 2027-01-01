@@ -61,6 +61,7 @@ class Rig:
         self.conf = folder / "dashboard.conf"
         self.conf.write_text(f"[levels]\n{levels}")
         self.folder, self.now, self.fresh = folder, T0, True
+        self.pods = {"cam": ("Camera Pod", 2)}
         self.store = Store(folder / "h.db")
         self.settings = Settings(self.conf)
         self.start()
@@ -77,7 +78,7 @@ class Rig:
                        [(self.now, leak)]),
             ]  # fmt: skip
             self.store.record(sensors, set(), 0, self.now)
-        self.alerter.tick(self.now, lambda s: self.fresh)
+        self.alerter.tick(self.now, lambda s: self.fresh, self.pods)
 
     def log(self):
         return [(a["sensor"], a["level"]) for a in reversed(self.store.recent_alerts())]
@@ -355,3 +356,58 @@ def test_turning_off_also_stops_waiting_messages(rig, off, left):
     slack.fail = None
     assert sender.send_waiting() and len(slack.sent) == left
     assert len(rig.log()) == 2 and not rig.store.waiting_alerts()
+
+
+def test_pod_disconnect_and_reconnect(rig):
+    rig.pods = {"cam": ("Camera Pod", 0)}
+    for _ in range(12):
+        rig.step(50)
+    assert rig.log() == []
+    rig.step(50)
+    assert rig.log() == [("pod.cam", 1)]
+    assert rig.store.recent_alerts()[0]["text"] == "is disconnected"
+    rig.start()  # a restart must neither repeat nor clear it
+    rig.pods = None
+    for _ in range(30):
+        rig.step(50)
+    assert rig.log() == [("pod.cam", 1)]
+    rig.pods = {"cam": ("Camera Pod", 2)}
+    for _ in range(13):
+        rig.step(50)
+    assert rig.log() == [("pod.cam", 1), ("pod.cam", 0)]
+
+
+@pytest.mark.parametrize("unknown", [None, {"cam": ("Camera Pod", None)}])
+def test_unknown_pod_state_restarts_the_hold_and_keeps_an_alert(rig, unknown):
+    for _ in range(4):
+        rig.pods = {"cam": ("Camera Pod", 0)}
+        for _ in range(10):
+            rig.step(50)
+        rig.pods = unknown
+        rig.step(50)
+    assert rig.log() == []
+    rig.pods = {"cam": ("Camera Pod", 0)}
+    for _ in range(13):
+        rig.step(50)
+    rig.pods = unknown
+    for _ in range(30):
+        rig.step(50)
+    assert rig.store.alert_levels() == {"pod.cam": 1} and len(rig.log()) == 1
+
+
+def test_removed_pod_clears_silently_and_error_state_counts(rig):
+    rig.pods = {"cam": ("Camera Pod", 1)}
+    for _ in range(13):
+        rig.step(50)
+    assert rig.store.recent_alerts()[0]["text"] == "has an error"
+    rig.pods = {}
+    rig.step(50)
+    assert rig.store.alert_levels() == {} and len(rig.log()) == 1
+
+
+def test_pod_messages_can_be_turned_off(rig):
+    rig.conf.write_text("[messages]\npods = off\n")
+    rig.pods = {"cam": ("Camera Pod", 0)}
+    for _ in range(13):
+        rig.step(50)
+    assert rig.log() == [("pod.cam", 1)] and not rig.store.waiting_alerts()

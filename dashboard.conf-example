@@ -38,11 +38,13 @@ refresh = 1
 
 [messages]
 # Which alerts go to Slack: on or off. Alerts that are off still show on the
-# dashboard. "all" turns everything off at once; "appliance" is the one for a
-# NetBotz that stopped answering. Sensors are on unless listed here:
+# dashboard. "all" turns everything off at once. "appliance" is for a NetBotz
+# that stopped answering, and "pods" for a camera or sensor pod that is
+# disconnected. Sensors are on unless listed here:
 #   nbAlinkEnc_0_6_HUMI = off
 all = on
 appliance = on
+pods = on
 
 [layout]
 # widget = column row width height

@@ -6,7 +6,8 @@
   NetBotz appliances, without changing their settings.
 - Long-term history kept locally, because the appliance holds only hours.
 - A shared layout that anyone with the login can rearrange and save.
-- One commented settings file that can also be edited by hand.
+- Several units, each with its own page, and an overview.
+- Commented settings files that can also be edited by hand.
 - Repeatable install and uninstall, without root.
 - Works with any sensor the appliance reports. Sample modules preview sensors
   that are not connected.
@@ -36,3 +37,10 @@ See [How to query a NetBotz](appliance-api.md).
   attempt. A level change and its message are saved in one transaction; delivery
   is at least once.
 - Saving is refused if the file changed since the page loaded it.
+- Every unit has its own database, settings file, threads, and message queue, so
+  one that fails cannot affect another. The first unit keeps the places it had
+  before there could be several.
+- On the overview, a sensor or camera id ends in `@` and the unit's id. Actions
+  such as the test sound exist only on a unit's own page.
+- A pod counts as disconnected only if the appliance says so. Not knowing neither
+  starts nor ends an alert.

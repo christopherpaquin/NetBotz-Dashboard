@@ -25,6 +25,7 @@ HOLD_MS = 60_000
 OUTAGE_MS = 300_000
 EXPIRES_MS = 86_400_000
 APPLIANCE = "appliance"
+POD = "pod."
 PENDING, SENT, NOT_SENT = 0, 1, 2
 NUMBER_RE = re.compile(r"(-?[0-9]{1,12}(?:\.[0-9]{1,4})?)([CF]?)")
 
@@ -104,7 +105,8 @@ def show(value: float | None, unit: str, states: list[str], fahrenheit: bool) ->
 
 def wanted(messages: dict[str, str], sensor: str) -> bool:
     """Whether this sensor's alerts are to be sent."""
-    return "off" not in (messages["all"], messages.get(sensor))
+    key = "pods" if sensor.startswith(POD) else sensor
+    return "off" not in (messages["all"], messages.get(key))
 
 
 class Alerter:
@@ -114,15 +116,31 @@ class Alerter:
         # sensor -> (rule text, severity it may change to, since when)
         self._waiting: dict[str, tuple[str, int, int]] = {}
 
-    def tick(self, now: int, fresh: Callable[[dict[str, Any]], bool]) -> None:
+    def _held(self, key: str, rule: str, level: int, now: int, hold: int) -> bool:
+        """True once a new level has lasted `hold` milliseconds."""
+        waiting = self._waiting.get(key)
+        if waiting is None or waiting[:2] != (rule, level):
+            waiting = self._waiting[key] = (rule, level, now)
+        if now - waiting[2] < hold:
+            return False
+        del self._waiting[key]
+        return True
+
+    def tick(
+        self,
+        now: int,
+        fresh: Callable[[dict[str, Any]], bool],
+        pods: dict[str, tuple[str, int | None]] | None = None,
+    ) -> None:
         """Evaluate everything once. `fresh` tells whether a stored sensor
-        value is current; one that is not never starts or ends an alert."""
+        value is current; one that is not never starts or ends an alert.
+        `pods` holds the current pod states, or None if they are unknown."""
         settings = self._settings.current()
         fahrenheit = settings["display"]["temperature"] == "F"
         active = self._store.alert_levels()
         rules = {k: (text, parse_rule(text)) for k, text in settings["levels"].items()}
         changes: list[tuple[str, str, int, str]] = []
-        self._waiting = {k: w for k, w in self._waiting.items() if k in rules}
+        self._waiting = {k: w for k, w in self._waiting.items() if k in rules or k.startswith(POD)}
 
         last = self._store.last_poll() or 0
         if APPLIANCE not in active:
@@ -133,6 +151,25 @@ class Alerter:
         if down != active.get(APPLIANCE, 0):
             text = "has stopped answering" if down else "is answering again"
             changes.append((APPLIANCE, "NetBotz", down, text))
+
+        gone_pods: list[str] = []
+        if pods is None:
+            self._waiting = {k: w for k, w in self._waiting.items() if not k.startswith(POD)}
+        else:
+            self._waiting = {
+                k: w for k, w in self._waiting.items()
+                if not k.startswith(POD) or k[len(POD) :] in pods
+            }  # fmt: skip
+            gone_pods = [k for k in active if k.startswith(POD) and k[len(POD) :] not in pods]
+            for pod, (label, state) in pods.items():
+                key, level = POD + pod, int(state != 2)
+                if state is None:  # neither starts, continues, nor ends anything
+                    self._waiting.pop(key, None)
+                elif level == active.get(key, 0):
+                    self._waiting.pop(key, None)
+                elif self._held(key, "pod", level, now, HOLD_MS):
+                    words = ("is disconnected", "has an error", "is connected again")
+                    changes.append((key, label, level, words[state]))
 
         for sensor in self._store.sensors():
             key = sensor["id"]
@@ -155,16 +192,17 @@ class Alerter:
             if level == before:
                 self._waiting.pop(key, None)
                 continue
-            waiting = self._waiting.get(key)
-            if waiting is None or waiting[:2] != (text, level):
-                waiting = self._waiting[key] = (text, level, now)
-            if now - waiting[2] >= hold:
-                del self._waiting[key]
+            if self._held(key, text, level, now, hold):
                 shown = show(value, sensor["unit"], sensor["states"], fahrenheit)
                 changes.append((key, sensor["label"], level, f"is {shown}"))
 
         # After a broken hand edit the limits are unknown, not removed.
-        gone = [] if settings["error"] else [k for k in active if k != APPLIANCE and k not in rules]
+        gone = (
+            []
+            if settings["error"]
+            else [k for k in active if k != APPLIANCE and k not in rules and not k.startswith(POD)]
+        )
+        gone += gone_pods
         if changes or gone:
             chosen = settings["messages"]
             rows = []

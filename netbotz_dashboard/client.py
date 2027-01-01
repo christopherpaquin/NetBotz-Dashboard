@@ -70,6 +70,8 @@ class Reading:
     device_now: int
     sensors: list[Sensor]
     alerting: set[str]
+    # Enclosure id -> (label, state): 0 disconnected, 1 error, 2 normal, None unknown
+    pods: dict[str, tuple[str, int | None]] = field(default_factory=dict)
 
 
 def _root(document: bytes) -> ET.Element:
@@ -104,11 +106,17 @@ def parse_reading(document: bytes) -> Reading:
     root = _root(document)
     sensors: list[Sensor] = []
     alerting: set[str] = set()
+    pods: dict[str, tuple[str, int | None]] = {}
     for variable in root.findall("variable"):
         varid = variable.get("varid", "")
         path = variable.get("classpath", "")
         if varid == "nbSensorSet_Alerting":
             alerting = {_text(v) for v in variable.iterfind("varid-list-val/varid-val")}
+            continue
+        if path.startswith("/nbEnclosure") and len(variable):
+            state = _number(variable[0])
+            label = " ".join((_text(_slot(variable, "nbLabel")) or varid).split())
+            pods[varid] = (label, int(state) if state in (0, 1, 2) else None)
             continue
         if not path.startswith("/nbSensor/") or not len(variable):
             continue
@@ -132,7 +140,7 @@ def parse_reading(document: bytes) -> Reading:
                 samples=samples,
             )
         )
-    return Reading(int(root.get("now", "0")), sensors, alerting)
+    return Reading(int(root.get("now", "0")), sensors, alerting, pods)
 
 
 def parse_cameras(document: bytes) -> list[Camera]:
@@ -180,7 +188,8 @@ def reading_query(start_ms: int, end_ms: int) -> str:
         '<variable-query incnewlist="yes">'
         f'<result-filter inchistrange="{start_ms}:{end_ms}">{slots}</result-filter>'
         '<type-class-query class="nbSensor"/>'
-        '<result-filter incguid="yes"/><id-query varid="nbSensorSet_Alerting"/>'
+        '<result-filter><incmeta slotid="nbLabel"/></result-filter>'
+        '<type-class-query class="nbEnclosure"/><id-query varid="nbSensorSet_Alerting"/>'
         "</variable-query>"
     )
 
