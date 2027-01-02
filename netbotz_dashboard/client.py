@@ -362,9 +362,13 @@ class Client:
         return int(root.get("now", "0")), root.findall("variable")
 
     def users_of(self, varid: str) -> list[str]:
-        """What else in the whole appliance mentions this id."""
+        """What else in the whole appliance mentions this id. Alerts that are over do
+        so for another day, but need nothing any more."""
         users = []
         for variable in _root(self.everything()).findall("variable"):
+            over = _slot(variable, "nbErrorResolved")
+            if over is not None and over.get("val") == "true":
+                continue
             words = {w for e in variable.iter() for w in re.split(r"[\s,;]+", e.text or "")}
             if varid in words and variable.get("varid") != varid:
                 label = " ".join(_text(_slot(variable, "nbLabel")).split())
@@ -422,6 +426,22 @@ class Client:
     def test_email(self, address: str) -> None:
         """Send a test e-mail through the mail server set in the appliance."""
         self._test(f"/test-email?TARGET={urllib.parse.quote(address, safe='@')}")
+
+    def test_report(self, report: str) -> None:
+        """Send a periodic report now. The caller checks that it is one."""
+        if not ID_RE.fullmatch(report):
+            raise ValueError("bad report id")
+        self._test(f"/testperiodic?ACT_ID={report}")
+
+    def capture(self, file_set: str, number: int) -> bytes:
+        """A picture or graph that belongs to an alert of the appliance."""
+        if not ID_RE.fullmatch(file_set) or number < 0:
+            raise ValueError("bad picture")
+        self._acquire()
+        try:
+            return self._get_locked(f"/capture/{file_set}/file{number:d}.jpg")
+        finally:
+            self._lock.release()
 
     def _test(self, path: str) -> None:
         self._acquire()

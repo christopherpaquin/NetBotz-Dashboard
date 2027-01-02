@@ -180,6 +180,7 @@ class AlertingUnit:
             self.variables[element.get("varid")] = element
         self.now, self.mode = now, "ok"
         self.writes, self.tests, self.secrets, self.jpeg = [], [], [], b""
+        self.captures, self.captured = [], {}
         unit = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -196,6 +197,9 @@ class AlertingUnit:
                 path = urllib.parse.unquote(self.path)
                 if path.startswith("/images/") and unit.jpeg:
                     return self.answer(unit.jpeg)
+                if path.startswith("/capture/"):
+                    unit.captures.append(path)
+                    return self.answer(unit.captured.get(path.split("/")[2], unit.jpeg))
                 if "QUERY=" not in path:
                     unit.tests.append(path)
                     return self.answer(b"OK")
@@ -245,6 +249,7 @@ class AlertingUnit:
             elif part.tag == "variable-update" and have is not None:
                 assert part.get("mergestruct") == "yes"
                 merge(have.find("struct-val"), target.find("struct-val"))
+                self.end_alert(have)
             elif part.tag == "meta-add" and have is not None:
                 for detail in part:
                     old = have.find(f"metadata[@slotid='{detail.get('slotid')}']")
@@ -264,6 +269,15 @@ class AlertingUnit:
                 return self.results([(varid, "general-error")])
             done.append((varid, "success"))
         return self.results(done)
+
+    def end_alert(self, alert):
+        """Marked as resolved by someone, an alert is over at once."""
+        mark = alert.find("struct-val/struct-element[@fieldid='manual_resolve']/bool-val")
+        if mark is None or mark.get("val") != "true":
+            return
+        alert.find("metadata[@slotid='nbErrorResolved']")[0].set("val", "true")
+        ended = struct(resolvetime=f"<utc-msec-val>{self.now}</utc-msec-val>")
+        merge(alert.find("struct-val"), ET.fromstring(ended))
 
     def plug(self, port, part):
         """A new definition of a port deletes the sensor that was in it, along with

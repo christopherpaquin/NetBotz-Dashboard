@@ -22,6 +22,7 @@
       <option value="24" selected>last 24 hours</option><option value="168">last 7 days</option>
       <option value="720">last 30 days</option><option value="8760">last year</option>
     </select></label>
+    <button id="export-open" data-help="export.open">Export</button>
     <button id="edit" data-help="edit.edit">Edit</button>
     <button id="config-open" data-help="config.open" aria-label="Configure the NetBotz"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.2h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.500 11a7.600 7.600 0 0 0 0 2l-2.100 1.600 2 3.500 2.500-1a7.400 7.400 0 0 0 1.700 1l.400 2.700h4l.400-2.700a7.400 7.400 0 0 0 1.700-1l2.500 1 2-3.500z"/><circle cx="13" cy="12" r="3"/></svg> Configure</button>
     <span id="edit-bar" class="row" hidden>
@@ -75,6 +76,22 @@
 <dialog id="config"><form method="dialog"><button>Close</button></form><h2 id="config-title">Configure the NetBotz</h2>
   <div id="config-body"></div></dialog>
 
+<dialog id="raised"><form method="dialog"><button>Close</button></form><h2>Alerts of the NetBotz</h2>
+  <div id="raised-body"></div></dialog>
+
+<dialog id="export"><h2>Export history</h2>
+  <p>Saves the readings that this dashboard has kept as a table for a spreadsheet, one row for each change.</p>
+  <form id="export-form">
+    <div class="row"><button type="button" id="export-all">All</button><button type="button" id="export-none">None</button></div>
+    <div id="export-sensors"></div>
+    <label data-help="export.from">From <input name="from" type="datetime-local" required></label>
+    <label data-help="export.to">To <input name="to" type="datetime-local" required></label>
+    <label data-help="export.separator">Columns are separated by <select name="separator"><option value="comma">comma</option><option value="semicolon">semicolon</option><option value="tab">tab</option></select></label>
+    <label data-help="export.times">Times as <select name="times"><option value="date">date and time</option><option value="ms">milliseconds since 1970</option></select></label>
+    <p id="export-say" class="say" role="status"></p>
+    <div class="row"><button type="submit" class="primary">Save the file</button><button type="button" id="export-close">Close</button></div>
+  </form></dialog>
+
 <dialog id="detail"><form method="dialog"><button>Close</button></form><h2 id="detail-title"></h2>
   <div class="row" id="detail-ranges"></div><p id="detail-range"></p><div id="detail-body"></div></dialog>
 
@@ -83,5 +100,7 @@
 <script src="alerting.js"></script>
 <script src="devices.js"></script>
 <script src="app.js"></script>
+<script src="reports.js"></script>
+<script src="alerts.js"></script>
 </body>
 </html>

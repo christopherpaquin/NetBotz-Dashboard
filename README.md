@@ -185,7 +185,8 @@ the NetBotz, which used to need the old Java program.
 | Network address | 👁️ Shown only. A mistake could cut the NetBotz off |
 | Its own thresholds, alert actions, alert profiles, and mail server | ✅ Can be changed, under **Alerting** |
 | Pods, sensors, cameras, motion areas, ports, and the built-in beeper | ✅ Can be changed, under **Devices** |
-| Users, reports, and everything else | ❌ Use Advanced View |
+| Periodic reports by e-mail, FTP, or web | ✅ Can be changed, under **Reports** |
+| Users and everything else | ❌ Use Advanced View |
 
 Before saving, you see the old and new values. Afterwards the dashboard checks
 that the NetBotz really has them, and it keeps a list of all changes made here.
@@ -237,11 +238,16 @@ Under **Configure**, then **Devices**:
   It shows up by itself after that.
 - ⚠️ Changing what is in a port deletes the old sensor and its thresholds. The page
   lists them, and asks first.
-- ⚠️ We tried names and camera settings on a real unit. Ports, the beeper, and turning a
-  camera off are tested with a simulated one only.
-- A new name restarts a camera pod, so its picture can be gone for a few seconds.
+- ⚠️ Turning a camera off is tested with a simulated unit only.
 - Only in Advanced View: sensor types of your own, and everything that needs an extra
   licence, such as recording sound.
+
+### Periodic reports
+
+Under **Configure**, then **Reports**, the NetBotz can send all its readings by itself,
+for example once a day. You need an e-mail address, an FTP server, or a web address
+that understands the format. **Test** sends one at once. ⚠️ We saved such settings on a
+real unit, but have not received a report.
 
 ### Who can change this
 
@@ -262,6 +268,14 @@ warns about the certificate.
 
 ---
 
+## 📤 Export
+
+**Export** at the top of the page saves the readings of any sensors and any time as a
+table for a spreadsheet, one row for each change. Temperatures are in the unit of the
+page.
+
+---
+
 ## 🔔 Alerts
 
 1. Press **Edit**, then **Warning levels**, and say when a sensor is a problem.
@@ -278,6 +292,12 @@ warns about the certificate.
 | A door, leak, or similar sensor enters or leaves its bad state | The next reading |
 | A camera or sensor pod is disconnected, and when it is back | 1 minute |
 | A NetBotz stops answering, and when it is back | 5 minutes |
+
+**Alerts of the NetBotz**: this button in the Alerts list shows what the NetBotz itself
+noticed during the last day, with its graphs and pictures. Play the pictures like a
+film, or save single ones. **Mark as resolved** ends an alert by hand, with a comment.
+If the problem is still there, the NetBotz reports it again only after the reading was
+fine in between.
 
 **Mark as seen**: each alert in the Alerts list has this button. It shows everyone
 that somebody is on it, and stops the sound. The alert stays in the list until the

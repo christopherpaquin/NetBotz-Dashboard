@@ -98,16 +98,19 @@ async function loadAlerting(message) {
 }
 function configTabs(now) {
   const tab = (id, text, open) => el("button", { type: "button", ariaPressed: String(id === now), onclick: () => { $("config-body").replaceChildren(configTabs(id), el("p", {}, "Reading the settings…")); open(); } }, text);
-  return el("div", { className: "row tabs" }, tab("settings", "Settings", () => loadConfig()), tab("alerts", "Alerting", () => loadAlerting()), tab("devices", "Devices", () => loadDevices()));
+  return el("div", { className: "row tabs" }, tab("settings", "Settings", () => loadConfig()), tab("alerts", "Alerting", () => loadAlerting()), tab("devices", "Devices", () => loadDevices()), tab("reports", "Reports", () => loadReports()));
 }
 // The result line may be out of sight on a long page.
 const tell = (say, text) => { say.textContent = text; say.scrollIntoView({ block: "center" }); };
+// A test that failed on the way may have been sent all the same.
+const unsent = (x) => ([400, 403, 409].includes(x.code) ? `Not sent: ${x.message}` : `We do not know whether it was sent (${x.message}). Check before you try again.`);
 const sayOutcome = (r) => OUTCOMES[r.outcome] || r.outcome;
 // Sends a change, and then shows the list again with what came of it.
 // The alerting and the devices tab work alike: where to send a change, how to read
 // everything again, and how to go back to the list.
 const AREAS = {
   alerting: { path: "api/alerting/", load: (message) => loadAlerting(message), show: () => showAlerting() },
+  reports: { path: "api/reports/", load: (message) => loadReports(message), show: () => showReports() },
   devices: { path: "api/devices/", load: (message) => loadDevices(message), show: () => showDevices() },
 };
 async function sendChange(action, body, say, buttons = [], area = AREAS.alerting) {
@@ -172,9 +175,9 @@ function showAlerting(message) {
     s.onchange = () => { if (s.value) sendChange("pause", { id: p.id, version: p.version, minutes: +s.value }, say, [s]); }; return s;
   };
   const test = (a) => button("Test", (e) => {
-    if (!confirm(`This really sends a message now: ${actionWords(a)}. Continue?`)) return;
+    if (!confirm(`This really sends a message now: ${actionWords(a)}${[a.values.url_1, a.values.cust_url_1, a.values.hostname_1].filter(Boolean).map((x) => `, or to ${x} if that cannot be reached`).join("")}. Continue?`)) return;
     e.target.disabled = true; tell(say, "Asking the NetBotz to send it…");
-    post("api/alerting/test", { what: "action", id: a.id }).then(() => { tell(say, "The NetBotz was asked to send it. Check that it arrives: the NetBotz does not tell whether it does."); }, (x) => { tell(say, `Not tested: ${x.message}`); }).finally(() => { e.target.disabled = false; });
+    post("api/alerting/test", { what: "action", id: a.id, version: a.version }).then(() => { tell(say, "The NetBotz was asked to send it. Check that it arrives: the NetBotz does not tell whether it does."); }, (x) => { tell(say, unsent(x)); }).finally(() => { e.target.disabled = false; });
   });
   const box = (title, about, add, ...lines) => el("fieldset", {}, el("legend", {}, title), el("p", { className: "sub" }, about), ...lines, ...(add ? [el("div", { className: "row" }, add)] : []));
   const canTest = (a) => native.kinds.action.find((k) => k.id === a.kind)?.test;
@@ -307,7 +310,7 @@ function mailBox(mail, say) {
   const note = el("p", { className: "say", role: "status" }), address = el("input", { type: "email", placeholder: "you@example.com", ariaLabel: "Address for a test e-mail" });
   const test = button("Send a test e-mail", () => {
     test.disabled = true; tell(note, "Asking the NetBotz to send it…");
-    post("api/alerting/test", { what: "mail", address: address.value }).then(() => { tell(note, "The NetBotz was asked to send it. Check that it arrives: the NetBotz does not tell whether it does."); }, (x) => { tell(note, `Not sent: ${x.message}`); }).finally(() => { test.disabled = false; });
+    post("api/alerting/test", { what: "mail", address: address.value }).then(() => { tell(note, "The NetBotz was asked to send it. Check that it arrives: the NetBotz does not tell whether it does."); }, (x) => { tell(note, unsent(x)); }).finally(() => { test.disabled = false; });
   });
   box.append(field("From address", from, "", "mail.from"), ...part(servers[0]), el("details", {}, el("summary", {}, "Backup server"), ...part(servers[1])), el("div", { className: "row" }, save), el("div", { className: "row" }, address, test, ...helpFor("mail.test", "Send a test e-mail")), el("p", { className: "sub" }, "The test uses the saved settings."), note);
   return box;

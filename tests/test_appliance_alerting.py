@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from threading import Lock
 
 import pytest
-from alerting_unit import WORLD, AlertingUnit
+from alerting_unit import WORLD, AlertingUnit, nls, ref, struct, variable
 from test_units import two  # noqa: F401 (a fixture)
 
 from netbotz_dashboard.appliance_alerting import FOREVER, ApplianceAlerting
@@ -328,6 +328,18 @@ def test_every_change_can_be_seen_in_the_preview(unit):
     assert said == "off Sun 0:00 to 0:15, Sat 22:45 to 24:00"
 
 
+@pytest.mark.parametrize("over", [True, False])
+def test_an_alert_that_is_over_does_not_keep_its_threshold(unit, over):
+    text = variable("nbErrorCond_1", "/nbErrorCond", struct(policyblock=ref("nbHigh")),
+                    nbLabel=nls("Too hot"), nbErrorResolved=over)  # fmt: skip
+    unit.variables["nbErrorCond_1"] = ET.fromstring(text)
+    if over:
+        assert remove(unit, "threshold", "nbHigh")["outcome"] == "confirmed"
+        return
+    with pytest.raises(ConfigRefused, match="Too hot"):
+        remove(unit, "threshold", "nbHigh")
+
+
 def test_only_known_things_can_be_deleted(unit):
     for body in ({"what": "mail", "id": "nbSMTP"}, {"what": "threshold", "id": "nbMail"}, {}):
         with pytest.raises(ConfigRefused):
@@ -449,7 +461,10 @@ def test_bad_mail_server(unit, new):
 
 
 def test_only_messages_can_be_tested(unit):
-    unit.alerting.test({"what": "action", "id": "nbTrap"})
+    version = item(unit, "action", "nbTrap")["version"]
+    with pytest.raises(Stale):
+        unit.alerting.test({"what": "action", "id": "nbTrap", "version": "old"})
+    unit.alerting.test({"what": "action", "id": "nbTrap", "version": version})
     unit.alerting.test({"what": "mail", "address": "me+x@example.com"})
     assert unit.tests == ["/testalertact?ACT_ID=nbTrap", "/test-email?TARGET=me+x@example.com"]
     for body in (
@@ -547,7 +562,9 @@ def test_over_https(two):  # noqa: F811
     assert code == 200 and call(save, {**body, "values": {"max": 999}}, "POST")[0] == 400
     assert call(save, {**body, "values": {"max": 27}}, "POST")[1]["outcome"] == "confirmed"
     assert call(save, {**body, "values": {"max": 28}}, "POST")[0] == 409
-    assert call("/d/attic/api/alerting/test", {"what": "action", "id": "nbTrap"}, "POST")[0] == 200
+    trap = next(a for a in data["action"] if a["id"] == "nbTrap")
+    test = {"what": "action", "id": "nbTrap", "version": trap["version"]}
+    assert call("/d/attic/api/alerting/test", test, "POST")[0] == 200
     assert units[0].app.store.config_changes() == []  # the other unit is left alone
     writes, tests = len(fake.writes), len(fake.tests)
     call.site.config = dataclasses.replace(call.site.config, allow_config=False)

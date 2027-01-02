@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import csv
 import hashlib
 import hmac
@@ -25,11 +26,14 @@ from typing import Any
 
 from .alerts import DeliveryError, Sender
 from .appliance_alerting import ApplianceAlerting
+from .appliance_alerts import ApplianceAlerts
 from .appliance_config import ApplianceConfig, ConfigRefused, Stale
 from .appliance_devices import ApplianceDevices
+from .appliance_reports import ApplianceReports
 from .client import ApplianceError, Client
 from .collector import Collector
 from .config import OVERVIEW, Config, Device
+from .export import Series, table
 from .settings import Conflict, PageSettings, Settings
 from .snmp import UPTIME, NetworkMonitor, Snmp, SnmpChoice, SnmpError
 from .store import Store
@@ -40,6 +44,8 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/help.js": ("help.js", "text/javascript; charset=utf-8"),
+    "/alerts.js": ("alerts.js", "text/javascript; charset=utf-8"),
+    "/reports.js": ("reports.js", "text/javascript; charset=utf-8"),
     "/devices.js": ("devices.js", "text/javascript; charset=utf-8"),
     "/alerting.js": ("alerting.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
@@ -55,6 +61,7 @@ PUBLIC = {
 PUBLIC_RE = re.compile(r"(?:/d/[a-z0-9-]{1,32})?/([a-z0-9-]+\.(?:webmanifest|png))")
 SNAPSHOT_RE = re.compile(r"/snapshots/(\d+-[A-Za-z0-9_\-]+\.jpg)")
 CAMERA_RE = re.compile(r"/camera/([A-Za-z0-9_.\-]+(?:@[a-z0-9-]+)?)\.jpg")
+ALERT_FILE_RE = re.compile(r"/alert-file/([A-Za-z0-9_]{1,100})/([0-9]{1,5})")
 UNIT_RE = re.compile(r"/d/([a-z0-9-]{1,32})(/.*)?")
 MAX_RANGE_MS = 3660 * 86_400_000
 MAX_BODY = 64 * 1024
@@ -86,6 +93,8 @@ class App:
         )
         self.alerting = ApplianceAlerting(client, store, self.appliance.lock)
         self.devices = ApplianceDevices(client, store, self.appliance.lock)
+        self.native_alerts = ApplianceAlerts(client, store, self.appliance.lock)
+        self.reports = ApplianceReports(client, store, self.appliance.lock)
         if self.snmp.community:
             collector.use_network(self._network())
         self._test_lock = threading.Lock()
@@ -299,9 +308,12 @@ class Handler(BaseHTTPRequestHandler):
         log.debug("%s %s", self.address_string(), format % args)
 
     def _send(self, status: int, body: bytes, kind: str, **extra: str) -> None:
+        self._head(status, kind, Content_Length=str(len(body)), **extra)
+        self.wfile.write(body)
+
+    def _head(self, status: int, kind: str, **extra: str) -> None:
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -314,7 +326,6 @@ class Handler(BaseHTTPRequestHandler):
         for name, value in extra.items():
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
-        self.wfile.write(body)
 
     def _json(self, data: Any, status: int = 200) -> None:
         self._send(status, json.dumps(data).encode(), "application/json")
@@ -350,6 +361,10 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/devices/read": self._read_devices,
                 "/api/devices/save": self._devices("save"),
                 "/api/devices/test": self._devices("test_alarm"),
+                "/api/reports/read": self._read_reports,
+                "/api/reports/save": self._reports("save"),
+                "/api/reports/test": self._reports("test"),
+                "/api/netbotz-alerts/resolve": self._resolve,
             }
         )
 
@@ -454,6 +469,19 @@ class Handler(BaseHTTPRequestHandler):
     def _devices(self, action: str) -> Callable[[Any, dict[str, Any]], None]:
         return lambda app, body: self._configure(lambda: getattr(app.devices, action)(body))
 
+    def _read_reports(self, app: App, body: dict[str, Any]) -> None:
+        if self._config_allowed():
+            self._json(app.reports.read())
+
+    def _reports(self, action: str) -> Callable[[Any, dict[str, Any]], None]:
+        return lambda app, body: self._configure(
+            lambda: getattr(app.reports, action)(body) or {"ok": True}
+        )
+
+    def _resolve(self, app: App, body: dict[str, Any]) -> None:
+        who = self.site.config.dash_user
+        self._configure(lambda: app.native_alerts.resolve(body, who))
+
     def _save_config(self, app: App, body: dict[str, Any]) -> None:
         self._configure(
             lambda: app.appliance.save(body.get("section"), body.get("version"), body.get("values"))
@@ -519,6 +547,35 @@ class Handler(BaseHTTPRequestHandler):
             Content_Disposition='attachment; filename="netbotz-history.csv"',
         )  # fmt: skip
 
+    def _export_many(self, page: App | Overview, query: dict[str, str], wanted: list[str]) -> None:
+        """One row for each reading of any number of sensors."""
+        start, end = self._range(query)
+        series = []
+        for reference in dict.fromkeys(wanted):
+            app, sensor = page.locate(reference)
+            known = next((s for s in app.store.sensors() if s["id"] == sensor), None)
+            if known is None:
+                raise NotFound
+            series.append(Series(app.name, app.store, known))
+        parts = table(
+            series, start, end, query.get("separator", "comma"), query.get("zone", "utc"),
+            query.get("temperature") == "F",
+        )  # fmt: skip
+        # The length is not known in advance, so the end of the connection marks the end
+        # of the file. It has to be a proper TLS goodbye: without one, browsers treat the
+        # download as cut off, which is also right if anything fails on the way.
+        self.close_connection = True
+        self._head(
+            200, "text/csv; charset=utf-8", Connection="close",
+            Content_Disposition='attachment; filename="netbotz-history.csv"',
+        )  # fmt: skip
+        for part in parts:
+            self.wfile.write(part)
+        if isinstance(self.connection, ssl.SSLSocket):
+            self.connection.settimeout(5)
+            with contextlib.suppress(OSError, ValueError):  # the browser may be gone already
+                self.connection.unwrap()
+
     def _route(self) -> None:
         url = urllib.parse.urlsplit(self.path)
         if url.path == "/healthz":
@@ -537,6 +594,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, (STATIC / name).read_bytes(), kind)
         if path == "/api/status":
             return self._json(self.site.status(page))
+        if path == "/api/export-all.csv":
+            wanted = urllib.parse.parse_qs(url.query, max_num_fields=500).get("sensor", [])
+            return self._export_many(page, query, wanted)
+        if path == "/api/netbotz-alerts" and isinstance(page, App):
+            return self._json(page.native_alerts.read())
+        if (match := ALERT_FILE_RE.fullmatch(path)) and isinstance(page, App):
+            try:
+                data, kind = page.native_alerts.picture(match[1], int(match[2]))
+            except LookupError:
+                raise NotFound from None
+            return self._send(200, data, kind)
         if path in ("/api/history", "/api/motion", "/api/export.csv"):
             start, end = self._range(query)
             if path == "/api/motion":

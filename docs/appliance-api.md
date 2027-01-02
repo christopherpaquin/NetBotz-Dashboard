@@ -173,7 +173,7 @@ nbq '<variable-query><type-class-query class="nbEnclosure"/></variable-query>'
 | --- | --- |
 | `nbSensor` | All sensors. Motion is `nbCamMotSnr` |
 | `nbSensorSet`, ID `nbSensorSet_Alerting` | Sensors in the appliance's own alarm |
-| `nbEnclosure` | The unit and its pods. `nbProductData` has model and firmware |
+| `nbEnclosure` | The unit and its pods. `nbProductData` has model and firmware. `nbStartupTime` is no sign of a restart: it also changes when a setting of a pod is saved |
 | `nbCamera`, `nbAudioIn`, `nbAudioOut` | Camera, microphone, and speaker |
 | `nbFeature` | What is enabled and licensed |
 | `nbDINSensorType` | Third-party sensors the unit knows how to read |
@@ -245,6 +245,44 @@ valid certificate, `4` also with the right host name.
 
 ⚠️ Before you delete an action or profile, look for its ID in the rest of the
 appliance. Pods, for example, name a profile for when they are unplugged.
+
+---
+
+## 🔥 Alerts and their pictures
+
+| Class | Holds |
+| --- | --- |
+| `nbErrorCond` | Alerts, now and during about the last day |
+| `nbFileSet` | Pictures (`nbJPEGSeqFileSet`) and graphs (`nbGraphFileSet`) of alerts |
+| `nbErrorType` | The kinds of alert, with their texts |
+
+- An alert has `severity`, `starttime`, and `resolvetime` once it is over, in
+  milliseconds. The details `nbErrorResolved`, `nbDescription`, `nbSensorID`, and
+  `nbEncID` tell the rest. `nbTestErrorCond` is always there and no real alert.
+- A file set names its alert in `nbErrorCondID` and counts its files in `numfiles`.
+  `capturetime_0` and so on are the times of the pictures.
+- `GET /capture/FILESET/file0.jpg` is the first file, `file1.jpg` the next. Graphs have
+  the same ending, but are PNG files.
+- To end an alert by hand, send `manual_resolve` as `true` with `mergestruct="yes"` and
+  `persistent="no"`. `manual_resolve_note` and `manual_resolve_uid` are a comment and a
+  name. The unit takes it for over even if the reading is still bad, and reports it again
+  only after the reading was fine.
+
+---
+
+## 📰 Periodic reports
+
+`nbPeriodicEmail`, `nbPeriodicFTP`, and `nbPeriodicHTTP`. Each has `enable`, `interval`
+in seconds, `schedule`, and what to include:
+
+| Field | Values |
+| --- | --- |
+| `sensorprio` | `10` only sensors connected to the unit, `20` also shared pods, `30` all |
+| `graphprio` | `-1` no graphs, or the same numbers |
+| `graphtime` | Seconds that graphs go back |
+| `incpix`, `incmaps` | Pictures and maps |
+
+`GET /testperiodic?ACT_ID=ID` sends a report at once. ⚠️ It must be on.
 
 ---
 

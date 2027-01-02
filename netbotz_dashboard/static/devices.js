@@ -46,7 +46,7 @@ function editPod(p) {
   const v = p.values, c = { label: setting("label", "Name", "text", v.label) };
   if ("severity" in v) c.severity = setting("severity", "If unplugged, how serious", "option", v.severity, { options: devices.severities });
   if ("profile" in v) c.profile = chosen("profile", "If unplugged, alert profile", devices.profiles.map((x) => [x.id, x.label]), v.profile);
-  const parts = [...(devices.camera.some((x) => x.pod === p.label) ? [el("p", { className: "sub" }, "A new name restarts a camera pod. Its picture can be gone for a few seconds.")] : []), ...Object.values(c).map((x) => x.node)];
+  const parts = Object.values(c).map((x) => x.node);
   if (v.alarms) {
     const say = el("p", { className: "say", role: "status" });
     const rows = devices.severities.map((name, n) => {

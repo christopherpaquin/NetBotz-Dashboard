@@ -160,7 +160,16 @@ header .name small, header .name #health, header label { color:inherit; opacity:
 .schedule table button { width:22px; height:22px; min-height:0; padding:0; font-size:11px; border-radius:3px; } .schedule table th:first-child button { width:38px; }
 .schedule .on { background:var(--series); } .schedule .part { background:linear-gradient(135deg, var(--series) 50%, transparent 50%); } .schedule .off { background:transparent; }
 @media (max-width:699px) { #config .field select, #config textarea, #config .ticks { width:100%; } .native > div:first-child { flex:1; } .native:has(button + button, select) { flex-wrap:wrap; } .native:has(button + button, select) > div:first-child { flex-basis:100%; } }
-#config fieldset { min-width:0; }
+#config fieldset, #raised fieldset { min-width:0; }
+#raised { width:min(96vw,760px); } #raised fieldset, #export fieldset { border:1px solid var(--grid); border-radius:var(--radius,8px); margin:14px 0 0; padding:12px 14px; } #raised legend { font-weight:600; padding:0 6px; }
+#raised .native .row { margin:0; flex:none; } #raised .field { display:flex; gap:12px; justify-content:space-between; align-items:center; margin:8px 0; flex-wrap:wrap; } #raised .field input { flex:1 1 240px; } #raised .say { min-height:1.4em; font-weight:600; }
+.facts-table th { white-space:nowrap; width:1%; padding-right:16px; vertical-align:top; } #raised img.graph { width:100%; background:#fff; border-radius:6px; }
+.sequence img { width:100%; aspect-ratio:4/3; object-fit:contain; background:#000; border-radius:6px; margin:0; } .sequence input { width:100%; accent-color:var(--series); } .sequence progress { width:90px; }
+.severity { font-weight:600; color:var(--ink); } .severity::before { content:"●"; margin-right:4px; color:var(--ink2); } .s-warn::before { color:var(--warn); } .s-err::before, .s-crit::before, .s-fail::before { color:var(--critical); }
+#export { width:min(96vw,620px); } #export form { float:none; } #export-sensors { columns:2; max-height:240px; overflow:auto; border:1px solid var(--grid); border-radius:6px; padding:8px 10px; margin:10px 0; } #export-sensors label { display:block; break-inside:avoid; padding:3px 0; } #export-sensors input { accent-color:var(--series); }
+#export-form > label { display:flex; gap:10px; align-items:center; margin:8px 0; } #export-form > label > .help { margin-right:auto; }
+#config .every { display:flex; gap:8px; width:min(60%,340px); } #config .field .every input, #config .field .every select { width:50%; }
+@media (max-width:699px) { #export-sensors { columns:1; } #config .every { width:100%; } }
 .help { width:20px; height:20px; min-height:0; padding:0; border-radius:50%; font-size:12px; font-weight:700; line-height:1; color:var(--ink2); background:transparent; border:1px solid var(--axis); cursor:help; vertical-align:middle; position:relative; flex:none; }
 .help::after { content:""; position:absolute; inset:-11px; } .help:hover, .help[aria-expanded=true] { color:var(--ink); border-color:var(--series); }
 .help-bubble { position:fixed; z-index:20; width:max-content; max-width:min(340px, calc(100vw - 16px)); background:var(--surface); color:var(--ink); border:1px solid var(--series); border-radius:8px; padding:10px 12px; font-size:14px; font-weight:400; line-height:1.45; box-shadow:0 6px 24px #0007; overflow-wrap:anywhere; }

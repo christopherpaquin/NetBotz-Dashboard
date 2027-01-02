@@ -637,12 +637,8 @@ class ApplianceDevices(Changes):
         varid = pod.get("varid", "")
         add = ET.Element("meta-add", updateifexists="yes", varid=varid)
         add.append(detail_of("nbErrorStatusAlarmTest", make("i32-val", sound)))
-        if not self._lock.acquire(blocking=False):
-            raise Stale("Another change is still being saved. Try again in a moment.")
-        try:
+        with self._alone():
             answer = self._client.write(ET.tostring(request_of(add), encoding="unicode"))
-        finally:
-            self._lock.release()
         if re.search(rb'result="(?!success)', answer):
             raise ApplianceError("the NetBotz refused to play it")
         return {"ok": True}

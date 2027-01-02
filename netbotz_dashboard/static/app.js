@@ -206,14 +206,14 @@ function alertsInto(w) {
       : el("p", { className: "sub" }, onOverview() ? "No warning levels are set. Set them on each unit’s own page." : "No warning levels are set. Press Edit, then Warning levels.")];
   const sent = (r) => (r.sent === 1 ? "Sent to Slack" : r.sent === 0 ? "Waiting to send" : r.error === "turned off" ? "Turned off" : r.error ? `Not sent: ${r.error}` : "");
   const test = el("button", {}, "Send test"), note = el("span", { className: "sub" }, w.note || (!a.slack ? "Slack is not set up" : a.error ? `Slack problem: ${a.error}` : !onOverview() && state.settings.messages.all === "off" ? "Slack messages are off" : "Slack is set up"));
-  const choose = el("button", { onclick: openMessages }, "Choose alerts");
+  const choose = el("button", { onclick: openMessages }, "Choose alerts"), native = onOverview() ? [] : [el("button", { onclick: () => openRaised(), disabled: editing }, "Alerts of the NetBotz")];
   choose.hidden = test.hidden = !a.slack || onOverview(); choose.disabled = editing; test.disabled = Date.now() < (w.until || 0);
   test.onclick = async () => {
     test.disabled = true; w.until = Date.now() + 10500; w.note = "Sending…"; note.textContent = w.note;
     try { await call("api/alert-test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); w.note = "Test sent. Check Slack."; } catch (e) { w.note = `Not sent: ${e.message}`; }
     note.textContent = w.note; setTimeout(() => { w.note = ""; w.update(); }, 10500);
   };
-  w.body.replaceChildren(...head, el("div", { className: "row" }, note, choose, test), el("table", {}, el("tbody", {}, ...a.recent.map((r) => el("tr", {}, el("td", {}, when(r.ms)), el("td", {}, levelTag(r.level)), el("td", {}, `${r.label} ${r.text}`), el("td", { className: "sub" }, sent(r)))))));
+  w.body.replaceChildren(...head, el("div", { className: "row" }, note, ...native, choose, test), el("table", {}, el("tbody", {}, ...a.recent.map((r) => el("tr", {}, el("td", {}, when(r.ms)), el("td", {}, levelTag(r.level)), el("td", {}, `${r.label} ${r.text}`), el("td", { className: "sub" }, sent(r)))))));
 }
 
 function openMessages() {

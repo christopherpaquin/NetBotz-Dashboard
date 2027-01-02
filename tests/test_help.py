@@ -6,6 +6,7 @@ from pathlib import Path
 from netbotz_dashboard.appliance_alerting import ACTIONS, EXTRAS, THRESHOLDS
 from netbotz_dashboard.appliance_config import SECTIONS
 from netbotz_dashboard.appliance_devices import WORDS
+from netbotz_dashboard.appliance_reports import WORDS as REPORT_WORDS
 
 STATIC = Path(__file__).parent.parent / "netbotz_dashboard" / "static"
 HELP = dict(re.findall(r'^  "([^"]+)": "([^"]*)"', (STATIC / "help.js").read_text(), re.M))
@@ -30,8 +31,9 @@ def test_everything_is_explained():
     wanted |= {f"config.{n}.{f.key}" for n, s in SECTIONS.items() for f in s.fields}
     wanted |= set(re.findall(r'data-help="([^"]+)"', (STATIC / "index.html").read_text()))
     wanted |= {f"device.{name}" for name in (*WORDS, "alarms")}
-    groups = "threshold|action|profile|step|mail|edit|messages"
-    for name in ("alerting.js", "app.js"):
+    wanted |= {f"report.{re.sub(r'_[01]$', '', name)}" for name in REPORT_WORDS}
+    groups = "threshold|action|profile|step|mail|edit|messages|alerts"
+    for name in ("alerting.js", "app.js", "alerts.js"):
         wanted |= set(re.findall(rf'"((?:{groups})\.[a-z_]+)"', (STATIC / name).read_text()))
     # Made from "threshold" or "action" in the page's code
     wanted |= {f"{w}.{n}" for w in ("threshold", "action") for n in ("name", "type")}

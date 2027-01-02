@@ -73,3 +73,9 @@ See [How to query a NetBotz](appliance-api.md).
   them changes after the page showed them, the change is refused.
 - Alert pictures that do not fit in the appliance's memory are refused here, as
   Advanced View does.
+- Pictures of alerts come straight from the appliance and are not stored here. Only
+  numbers of files that it lists itself are asked for, and only pictures are passed on.
+- Viewing the appliance's alerts needs the login only. Resolving one counts as a change,
+  so `ALLOW_CONFIG=false` prevents it.
+- The export has one row for each stored reading. It reads the database in small parts, so
+  a slow download never holds up new readings.

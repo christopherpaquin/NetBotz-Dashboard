@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -166,6 +167,31 @@ class Store:
                 (sensor, start_ms, end_ms),
             ).fetchall()
         return ([(start_ms, before[0])] if before else []) + [(r[0], r[1]) for r in rows]
+
+    def batches(
+        self, sensor: str, start_ms: int, end_ms: int, size: int = 5000
+    ) -> Iterator[list[tuple[int, float | None]]]:
+        """The same as raw(), in parts. New readings can be saved between two parts,
+        so a slow download holds up nothing."""
+        with self._lock:
+            before = self._db.execute(
+                "SELECT value FROM sample WHERE sensor=? AND ms<? ORDER BY ms DESC LIMIT 1",
+                (sensor, start_ms),
+            ).fetchone()
+        if before:
+            yield [(start_ms, before[0])]
+        last = start_ms - 1
+        while True:
+            with self._lock:
+                rows = self._db.execute(
+                    "SELECT ms, value FROM sample WHERE sensor=? AND ms>? AND ms<=?"
+                    " ORDER BY ms LIMIT ?",
+                    (sensor, last, end_ms, size),
+                ).fetchall()
+            if not rows:
+                return
+            last = rows[-1][0]
+            yield [(r[0], r[1]) for r in rows]
 
     def changes(
         self, sensor: str, start_ms: int, end_ms: int, limit: int = 2000

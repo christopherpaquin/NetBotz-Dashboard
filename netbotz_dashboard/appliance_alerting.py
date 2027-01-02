@@ -494,10 +494,13 @@ class ApplianceAlerting(Changes):
                 raise ConfigRefused("Enter one e-mail address")
             return self._client.test_email(address.strip())
         # Checked right before: it can be edited in the appliance at any time.
-        variable = self._snapshot().get(body.get("id"), "nbAlertAction")
-        if text_of(fields_of(variable.find("struct-val")).get("class")) not in MESSAGES:
-            raise ConfigRefused("Only actions that send a message can be tested here")
-        return self._client.test_action(variable.get("varid", ""))
+        with self._alone():
+            variable = self._snapshot().get(body.get("id"), "nbAlertAction")
+            if text_of(fields_of(variable.find("struct-val")).get("class")) not in MESSAGES:
+                raise ConfigRefused("Only actions that send a message can be tested here")
+            if body.get("version") != _version(variable):
+                raise Stale("This changed in the meantime. Reload and try again.")
+            return self._client.test_action(variable.get("varid", ""))
 
     def _current(self, snap: Snapshot, body: dict[str, Any], name: str) -> ET.Element:
         variable = snap.get(body.get("id"), name)

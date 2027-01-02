@@ -4,6 +4,7 @@ building a request, and sending it once with a record of what came of it.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -11,7 +12,7 @@ import re
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -193,13 +194,19 @@ class Changes:
         now, variables = self._client.classes(self.CLASSES)
         return Snapshot(now, {v.get("varid", ""): v for v in variables})
 
-    def _change(self, plan: Callable[[Snapshot], Plan]) -> dict[str, Any]:
+    @contextlib.contextmanager
+    def _alone(self) -> Iterator[None]:
+        """Nobody else changes this unit from here in the meantime."""
         if not self._lock.acquire(blocking=False):
             raise Stale("Another change is still being saved. Try again in a moment.")
         try:
-            return self._send(plan(self._snapshot()))
+            yield
         finally:
             self._lock.release()
+
+    def _change(self, plan: Callable[[Snapshot], Plan]) -> dict[str, Any]:
+        with self._alone():
+            return self._send(plan(self._snapshot()))
 
     def _send(self, plan: Plan) -> dict[str, Any]:
         # Logged first, like the other settings, so nothing is changed unlogged.

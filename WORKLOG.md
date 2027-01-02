@@ -77,3 +77,9 @@
 **Decision:** The shared part of all changes moved to appliance_change.py. Ports offer only sensor types that fit, and replacing a sensor needs a confirmation that names what is deleted. Turning a camera off, ports, and the beeper were not tried on the real unit.
 **Why:** A new sensor without a cable could set off the siren of the pod, and it was night. The mask is stored column by column and the delay in milliseconds, which Advanced View showed through the blocking filter.
 **Progress:** Next: periodic reports and history export, then administration.
+
+## 2027-01-02 02:10
+**Task:** The appliance's own alerts with pictures, periodic reports, and export of several sensors.
+**Decision:** Alerts open in a window of their own from the Alerts list instead of being a new kind of widget, and are not copied into our database. An export ends with a proper TLS goodbye.
+**Why:** A new widget would need changes to every saved layout. Chrome and curl treat a download of unknown length as cut off without that goodbye. Resolving an alert silences it until the reading was fine again, which we saw on the real unit, so the page says it.
+**Progress:** Ports and the beeper now work on the real unit too. Next: administration (users, clock, region, log, proxy, ports of the web server, backup).
