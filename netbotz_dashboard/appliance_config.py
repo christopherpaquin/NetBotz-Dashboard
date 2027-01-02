@@ -252,7 +252,7 @@ def _add(struct: ET.Element, field: Field, value: str | bool) -> None:
         ET.SubElement(element, TAGS[field.kind]).text = str(value)
 
 
-def _accepted(document: bytes, varid: str) -> bool:
+def accepted(document: bytes, varid: str) -> bool:
     """Whether the appliance says that it made the change. Failures come back
     as results too, with status 200."""
     try:
@@ -292,7 +292,7 @@ class ApplianceConfig:
         self._client, self._store, self._now, self._sleep = client, store, now_ms, sleep
         self._probe = probe
         self._snmp_expected, self._snmp_done = snmp_expected, snmp_done
-        self._lock = threading.Lock()
+        self.lock = threading.Lock()
 
     def read(self) -> dict[str, Any]:
         sections = {}
@@ -346,12 +346,12 @@ class ApplianceConfig:
                 "A new community can only be checked while SNMP is on. Change it first, then turn"
                 " SNMP off"
             )
-        if not self._lock.acquire(blocking=False):
+        if not self.lock.acquire(blocking=False):
             raise Stale("Another change is still being saved. Try again in a moment.")
         try:
             return self._save(name, section, version, wanted)
         finally:
-            self._lock.release()
+            self.lock.release()
 
     def _save(
         self, name: str, section: Section, version: Any, wanted: dict[str, str | bool]
@@ -375,7 +375,7 @@ class ApplianceConfig:
         if name == "snmp":
             self._snmp_expected(str(wanted["read_community"]) or None, int(wanted["port"]))
         try:
-            if _accepted(self._client.write(request), section.varid):
+            if accepted(self._client.write(request), section.varid):
                 outcome = "not confirmed"
                 # Secrets cannot be read back, so they are tried out instead.
                 plain = {k: "" if k in secrets else v for k, v in wanted.items()}

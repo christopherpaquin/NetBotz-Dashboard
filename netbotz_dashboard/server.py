@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from .alerts import DeliveryError, Sender
+from .appliance_alerting import ApplianceAlerting
 from .appliance_config import ApplianceConfig, ConfigRefused, Stale
 from .client import ApplianceError, Client
 from .collector import Collector
@@ -37,6 +38,7 @@ STATIC = Path(__file__).parent / "static"
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/alerting.js": ("alerting.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
@@ -79,6 +81,7 @@ class App:
         self.appliance = ApplianceConfig(
             client, store, self._snmp_works, self.snmp.expect, self._snmp_done
         )
+        self.alerting = ApplianceAlerting(client, store, self.appliance.lock)
         if self.snmp.community:
             collector.use_network(self._network())
         self._test_lock = threading.Lock()
@@ -335,6 +338,11 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/alert-seen": self._mark_seen,
                 "/api/config/read": self._read_config,
                 "/api/config/save": self._save_config,
+                "/api/alerting/read": self._read_alerting,
+                "/api/alerting/save": self._alerting("save"),
+                "/api/alerting/delete": self._alerting("delete"),
+                "/api/alerting/pause": self._alerting("pause"),
+                "/api/alerting/test": self._alerting("test"),
             }
         )
 
@@ -423,13 +431,25 @@ class Handler(BaseHTTPRequestHandler):
             known = {"read_community": app.snmp.community}
             self._json({**app.appliance.read(), "known": known})
 
+    def _read_alerting(self, app: App, body: dict[str, Any]) -> None:
+        if self._config_allowed():
+            self._json(app.alerting.read())
+
+    def _alerting(self, action: str) -> Callable[[Any, dict[str, Any]], None]:
+        return lambda app, body: self._configure(
+            lambda: getattr(app.alerting, action)(body) or {"ok": True}
+        )
+
     def _save_config(self, app: App, body: dict[str, Any]) -> None:
+        self._configure(
+            lambda: app.appliance.save(body.get("section"), body.get("version"), body.get("values"))
+        )
+
+    def _configure(self, change: Callable[[], dict[str, Any]]) -> None:
         if not self._config_allowed():
             return
         try:
-            result = app.appliance.save(
-                body.get("section"), body.get("version"), body.get("values")
-            )
+            result = change()
         except Stale as exc:
             return self._json({"error": str(exc)}, 409)
         except ConfigRefused as exc:

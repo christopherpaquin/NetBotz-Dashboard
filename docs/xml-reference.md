@@ -166,11 +166,11 @@ One request can hold several changes.
 
 | Change | Effect | |
 | --- | --- | --- |
-| `variable-update mergestruct="yes"` | Changes only the fields you send. **The safest way to change a setting** | ✅ |
+| `variable-update mergestruct="yes"` | Changes only the fields you send, also inside nested structures. **The safest way to change a setting** | ✅ |
 | `variable-update` | Replaces the whole value of a variable that exists | 📄 |
 | `variable-add updateifexists="yes"` | Creates a variable, or replaces its whole value | ✅ |
-| `variable-add` | Creates a variable, and fails if it exists | 📄 |
-| `variable-delete varid="ID"` | ⚠️ Deletes a variable and its details | 📄 |
+| `variable-add` | Creates a variable, and fails if it exists | ✅ Creating |
+| `variable-delete varid="ID"` | ⚠️ Deletes a variable and its details | ✅ |
 | `meta-add varid="ID" updateifexists="yes"` | Creates or replaces a detail | ✅ |
 | `meta-update varid="ID"` | Replaces a detail, or with `mergestruct="yes"` only the fields you send | 📄 |
 | `meta-delete varid="ID" slotid="NAME" type="TYPE"` | ⚠️ Deletes a detail | 📄 |

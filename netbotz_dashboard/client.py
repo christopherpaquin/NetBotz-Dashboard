@@ -1,8 +1,9 @@
 """Client for the NetBotz appliance's web interface.
 
-Four kinds of request exist here: `variable-query` reads, camera stills, testing
-an audio alert, which plays a sound, and `write`, which changes settings. Only
-appliance_config uses the last one.
+Four kinds of request exist here: `variable-query` reads, camera stills, tests of
+an alert or of the mail server, which really play a sound or send a message, and
+`write`, which changes settings. Only appliance_config and appliance_alerting use
+the last one.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 
 MAX_RESPONSE = 8 * 1024 * 1024
@@ -350,6 +351,26 @@ class Client:
             '<type-class-query class=""/></variable-query>'
         )
 
+    def classes(self, names: Iterable[str]) -> tuple[int, list[ET.Element]]:
+        """The appliance's clock, and all variables of these classes with details."""
+        asked = "".join(f'<type-class-query class="{n}"/>' for n in names)
+        root = _root(
+            self._query(
+                f"<variable-query><result-filter><incmeta/></result-filter>{asked}</variable-query>"
+            )
+        )
+        return int(root.get("now", "0")), root.findall("variable")
+
+    def users_of(self, varid: str) -> list[str]:
+        """What else in the whole appliance mentions this id."""
+        users = []
+        for variable in _root(self.everything()).findall("variable"):
+            words = {w for e in variable.iter() for w in re.split(r"[\s,;]+", e.text or "")}
+            if varid in words and variable.get("varid") != varid:
+                label = " ".join(_text(_slot(variable, "nbLabel")).split())
+                users.append(label or variable.get("varid", ""))
+        return sorted(users)
+
     def write(self, change: str) -> bytes:
         """Send a change once and return the appliance's answer."""
         self._acquire()
@@ -390,9 +411,22 @@ class Client:
         still is one, because it can be edited there at any time."""
         if sound not in {s.id for s in self.sounds()}:
             raise ApplianceError("that audio alert no longer exists on the appliance")
+        self.test_action(sound)
+
+    def test_action(self, action: str) -> None:
+        """Carry out an alert action now. The caller checks what it does."""
+        if not ID_RE.fullmatch(action):
+            raise ValueError("bad action id")
+        self._test(f"/testalertact?ACT_ID={action}")
+
+    def test_email(self, address: str) -> None:
+        """Send a test e-mail through the mail server set in the appliance."""
+        self._test(f"/test-email?TARGET={urllib.parse.quote(address, safe='@')}")
+
+    def _test(self, path: str) -> None:
         self._acquire()
         try:
-            self._get_locked(f"/testalertact?ACT_ID={sound}")
+            self._get_locked(path)
         finally:
             self._lock.release()
 

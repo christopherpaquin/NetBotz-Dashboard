@@ -190,6 +190,62 @@ away. ⚠️ That can send e-mail or SMS. Only actions whose `nbAlertActionCls` 
 `nbAlertActCls_nbPlayAudioAlert` or `nbAlertActCls_nbPlayCustAudioAlert` just
 play a sound.
 
+`GET /test-email?TARGET=ADDRESS` sends a test e-mail through the saved mail server.
+
+---
+
+## 🚨 Thresholds, actions, and profiles
+
+The appliance's own alerting has three parts. Each is a variable that can be created,
+changed, and deleted with [the usual requests](#️-changing-settings).
+
+| Class | One of them is | Kinds are described by |
+| --- | --- | --- |
+| `nbPolicyBlock` | A threshold of one sensor | `nbSimpleThreshPolicyClass` |
+| `nbAlertAction` | Something to do, such as an e-mail | `nbAlertActionClass` |
+| `nbAlertProfile` | Which actions to do, and when | – |
+
+**Thresholds and actions** have a `class` and numbered parameters, in any order:
+
+```xml
+<struct-element fieldid="parm_2"><struct-val>
+  <struct-element fieldid="id"><string-val>max</string-val></struct-element>
+  <struct-element fieldid="setting"><double-val>25.5</double-val></struct-element>
+</struct-val></struct-element>
+```
+
+To change one, find the `parm_N` with the right `id`, and send only that one with
+`mergestruct="yes"`. The kind describes every parameter: its type, label, default,
+limits, and choices. A threshold also has `inp_0`, with the `variable_id` of its
+sensor, and the details `nbPolicyBlockCls`, `nbSensorID`, and `nbLabel`. An action
+has `nbAlertActionCls` and `nbLabel`.
+
+**Profiles** have steps named `sched_0`, `sched_1`, and so on:
+
+| Field | Meaning |
+| --- | --- |
+| `Tstart`, `Tperiod` | Seconds before the first time, and between repeats |
+| `Nrepeats` | Number of repeats. `1000000` means until it is over |
+| `actlist` | IDs of the actions |
+| `cappix`, `capgraph`, `capmap` | Pictures, graphs, maps: `0` if the action asks for them, `1` always, `2` never |
+| `isdefault` | New actions made in Advanced View are added to this step |
+| `disableuntil`, of the profile itself | Nothing is sent before this time, in seconds since 1970 |
+
+To take out a step, replace the whole profile with
+`variable-add updateifexists="yes"`, as Advanced View does.
+
+**Schedules** (`sched`, `enab_sched`) are seven words, from Sunday to Saturday. A
+word is `0` for a day that is always on, or 24 hexadecimal digits, one for each
+hour. In a digit, the value 1 is the first quarter of the hour, 2 the second, 4 the
+third, and 8 the last. ⚠️ A bit that is set means **off**: `F` is an hour that is off.
+
+**The mail server** is `nbSMTP`, with `from`, and `mail_0` and `mail_1` for the
+backup. `usessl` is `0` none, `1` if available, `2` required, `3` required with a
+valid certificate, `4` also with the right host name.
+
+⚠️ Before you delete an action or profile, look for its ID in the rest of the
+appliance. Pods, for example, name a profile for when they are unplugged.
+
 ---
 
 ## 📡 SNMP

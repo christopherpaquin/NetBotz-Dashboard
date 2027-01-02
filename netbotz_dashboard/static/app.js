@@ -959,14 +959,14 @@ const csv = (id, query) => el("p", {}, el("a", { href: `api/export.csv?sensor=${
 
 // ---- Configuration of the NetBotz itself ----
 const post = (path, body) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(90000) });
-const OUTCOMES = { confirmed: "Saved. The NetBotz confirmed the change.", "not confirmed": "Sent, but not confirmed. Reload in a few minutes to check.",
+const OUTCOMES = { confirmed: "Saved. The NetBotz confirmed the change.", "password not checked": "Saved. The NetBotz never shows passwords, so the new one could not be checked. Send a test to be sure.", "not confirmed": "Sent, but not confirmed. Reload in a few minutes to check.",
   rejected: "The NetBotz refused this change.", unknown: "The connection broke after sending, so we do not know whether it was saved. Reload to check before trying again." };
 $("config-open").onclick = () => { if (!state) return; $("config-title").textContent = `Configure ${$("title").textContent}`; $("config-body").replaceChildren(el("p", {}, "Reading the settings…")); $("config").showModal(); loadConfig(); };
 async function loadConfig(name, message) {
   try { const data = await post("api/config/read", {}); if ($("config").open) showConfig(data, name, message); }
   catch (x) { $("config-body").replaceChildren(el("p", { className: "say", role: "alert" }, `${message ? message + " " : ""}Could not read the settings: ${x.message}`), el("button", { type: "button", onclick: () => loadConfig() }, "Try again")); }
 }
-const word = (v) => (v === true ? "On" : v === false ? "Off" : v || "(empty)");
+const word = (v) => (v === true ? "On" : v === false ? "Off" : inUnits(v || "(empty)"));
 function showConfig(data, saved, message) {
   const sections = Object.entries(data.sections).map(([name, s]) => configSection(name, s, name === saved ? message : "", data.known));
   const net = el("fieldset", {}, el("legend", {}, "Network"), ...data.network.map((n) => el("div", { className: "field" }, el("span", {}, n.label), el("span", {}, n.value || "–"))),
@@ -974,7 +974,7 @@ function showConfig(data, saved, message) {
   const titles = Object.fromEntries(Object.entries(data.sections).flatMap(([n, s]) => [[n, s.title], ...s.fields.map((f) => [`${n}.${f.key}`, f.label])]));
   const log = data.changes.map((c) => el("tr", {}, el("td", {}, when(c.ms)), el("td", {}, titles[c.section] || c.section),
     el("td", {}, ...Object.keys(c.wanted).filter((k) => c.wanted[k] !== c.before[k]).map((k) => el("div", {}, `${titles[`${c.section}.${k}`] || k}: `, el("span", { className: "old" }, word(c.before[k])), ` ${word(c.wanted[k])}`))), el("td", { className: "sub" }, c.outcome)));
-  $("config-body").replaceChildren(...sections, ...(data.network.length ? [net] : []),
+  $("config-body").replaceChildren(configTabs("settings"), ...sections, ...(data.network.length ? [net] : []),
     el("details", {}, el("summary", {}, "Changes made from this dashboard"), log.length ? el("div", { className: "scroll" }, el("table", {}, el("tbody", {}, ...log))) : el("p", {}, "None yet.")));
 }
 function configSection(name, s, message, known = {}) {

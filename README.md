@@ -180,7 +180,8 @@ the NetBotz, which used to need the old Java program.
 | Time servers, DNS, location, and contact | ✅ Can be changed |
 | SNMP: on or off, communities, and port | ✅ Can be changed. ⚠️ The NetBotz then restarts itself |
 | Network address | 👁️ Shown only. A mistake could cut the NetBotz off |
-| E-mail, users, and everything else | ❌ Use Advanced View |
+| Its own thresholds, alert actions, alert profiles, and mail server | ✅ Can be changed, under **Alerting** |
+| Users, reports, camera settings, and everything else | ❌ Use Advanced View |
 
 Before saving, you see the old and new values. Afterwards the dashboard checks
 that the NetBotz really has them, and it keeps a list of all changes made here.
@@ -191,6 +192,32 @@ We restarted a real unit to check that these changes last.
 - The NetBotz never shows its SNMP communities. An empty box keeps the one it has.
 - If you change the read community or port here, the dashboard uses the new one at
   once. Put it in `.env` too, so that it is right if you ever reinstall.
+
+### Alerts of the NetBotz itself
+
+The NetBotz can send alerts by itself, without this dashboard. Press **Configure**,
+then **Alerting**:
+
+| Part | What it does |
+| --- | --- |
+| **Thresholds** | When a sensor counts as a problem |
+| **Alert actions** | What can be done: e-mail, short e-mail for phones, SNMP, web requests, FTP, a sound, a beacon, or an output |
+| **Alert profiles** | Which actions a threshold starts, after how long, and how often again. Can be paused for up to a week, for example during maintenance |
+| **Mail server** | Needed for anything by e-mail |
+
+- These are separate from the dashboard's [own alerts](#-alerts). A problem can
+  cause both.
+- ⚠️ A threshold alone sends nothing. Its profile needs a step with an action, and
+  that action needs an address. E-mail also needs a working mail server.
+- **Test** really sends a message. The NetBotz does not report whether it arrived.
+- An action or profile that is still used cannot be deleted. The page says what uses
+  it.
+- A new password cannot be read back, so the page says that it was not checked.
+- Only in Advanced View: actions that turn off servers or rack power, rack access
+  thresholds, and the option to add new actions to a profile automatically.
+
+### Who can change this
+
 - Everyone who can log in to the dashboard can change these. To turn that off, set
   `ALLOW_CONFIG=false` in `.env` and run `./install.sh`.
 
@@ -233,7 +260,7 @@ problem is over. If it gets worse, it counts as new.
 speaker for alerts, once or again every few minutes until someone marks them as
 seen. Set quiet hours for the night; what is still wrong afterwards sounds then.
 You need a speaker on the camera pod and a *Play Audio Alert* action, which
-Advanced View can create. This works without Slack.
+you can add under **Configure**, **Alerting**. This works without Slack.
 
 ⚠️ This is a convenience, not a safety system:
 

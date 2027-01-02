@@ -65,3 +65,9 @@
 **Decision:** No motion pictures in Slack: a webhook cannot carry them, and the owner chose to skip that. Quiet hours were added to the sound although nobody asked.
 **Why:** A sound that repeats at night would get the whole feature turned off.
 **Progress:** Tested with a simulated unit. No speaker is connected to the real one yet.
+
+## 2027-01-01 22:20
+**Task:** Edit the appliance's own thresholds, alert actions, alert profiles, and mail server.
+**Decision:** Forms are built from the descriptions the appliance publishes, not written by hand. Actions that cut power stay in Advanced View. The stored codes, such as the bits of a schedule, were learned by watching Advanced View through a filter that blocked everything it tried to save.
+**Why:** The goal is to do without the Java app. The help of Advanced View says that a start time is in minutes, but it is stored and shown in seconds, so guessing would have gone wrong.
+**Progress:** Next: sensor and camera settings, then reports, then administration. No mail server exists here, so delivery of a message is not proven.

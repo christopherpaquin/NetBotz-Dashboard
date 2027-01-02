@@ -60,3 +60,10 @@ See [How to query a NetBotz](appliance-api.md).
   newer one.
 - Motion pictures are not sent to Slack: its webhooks carry only text, and the owner
   preferred that to setting up a Slack app.
+- The appliance's own alerting is edited with forms built from the descriptions that
+  the appliance publishes, so the limits are its own. What it describes or stores in an
+  unknown way is shown only.
+- Actions that cut power, and everything for rack locks, cannot be created or tested
+  here. Nothing that is still used anywhere in the appliance can be deleted.
+- Passwords and communities of alert actions are never written to the change log, and a
+  new password is reported as not checked.
