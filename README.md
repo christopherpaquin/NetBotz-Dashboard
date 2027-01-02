@@ -268,6 +268,21 @@ warns about the certificate.
 
 ---
 
+## 🎥 Live view
+
+**Live view** in the camera widget shows the picture as fast as the camera sends it,
+about 5 to 8 pictures a second. It pauses after 10 minutes to spare the old hardware.
+
+To focus the camera:
+
+1. Point it at something with fine detail, such as print, in good light.
+2. Choose the largest size and a zoom of 2× or more.
+3. Turn the lens slowly. **Sharpness** says *Getting sharper* while you turn the right
+   way, and drops once you have gone past the best point. Turn back until the bar is full
+   again.
+
+---
+
 ## 📤 Export
 
 **Export** at the top of the page saves the readings of any sensors and any time as a
@@ -298,6 +313,12 @@ noticed during the last day, with its graphs and pictures. Play the pictures lik
 film, or save single ones. **Mark as resolved** ends an alert by hand, with a comment.
 If the problem is still there, the NetBotz reports it again only after the reading was
 fine in between.
+
+**Clear**: removes one entry from the Alerts list, and **Clear all** removes every
+entry. In **Alerts of the NetBotz**, an alert that is over has the same button, and
+**Put back** undoes it. Clearing only tidies the lists, for everyone who uses the
+dashboard. It changes nothing in the NetBotz, and a problem that is still there keeps
+showing on its sensor.
 
 **Mark as seen**: each alert in the Alerts list has this button. It shows everyone
 that somebody is on it, and stops the sound. The alert stays in the list until the

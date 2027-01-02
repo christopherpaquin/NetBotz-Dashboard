@@ -34,6 +34,7 @@ from .client import ApplianceError, Client
 from .collector import Collector
 from .config import OVERVIEW, Config, Device
 from .export import Series, table
+from .live import Live, Viewer
 from .settings import Conflict, PageSettings, Settings
 from .snmp import UPTIME, NetworkMonitor, Snmp, SnmpChoice, SnmpError
 from .store import Store
@@ -44,6 +45,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/help.js": ("help.js", "text/javascript; charset=utf-8"),
+    "/live.js": ("live.js", "text/javascript; charset=utf-8"),
     "/alerts.js": ("alerts.js", "text/javascript; charset=utf-8"),
     "/reports.js": ("reports.js", "text/javascript; charset=utf-8"),
     "/devices.js": ("devices.js", "text/javascript; charset=utf-8"),
@@ -60,7 +62,7 @@ PUBLIC = {
 }
 PUBLIC_RE = re.compile(r"(?:/d/[a-z0-9-]{1,32})?/([a-z0-9-]+\.(?:webmanifest|png))")
 SNAPSHOT_RE = re.compile(r"/snapshots/(\d+-[A-Za-z0-9_\-]+\.jpg)")
-CAMERA_RE = re.compile(r"/camera/([A-Za-z0-9_.\-]+(?:@[a-z0-9-]+)?)\.jpg")
+CAMERA_RE = re.compile(r"/(camera|live)/([A-Za-z0-9_.\-]+(?:@[a-z0-9-]+)?)\.jpg")
 ALERT_FILE_RE = re.compile(r"/alert-file/([A-Za-z0-9_]{1,100})/([0-9]{1,5})")
 UNIT_RE = re.compile(r"/d/([a-z0-9-]{1,32})(/.*)?")
 MAX_RANGE_MS = 3660 * 86_400_000
@@ -93,6 +95,7 @@ class App:
         )
         self.alerting = ApplianceAlerting(client, store, self.appliance.lock)
         self.devices = ApplianceDevices(client, store, self.appliance.lock)
+        self.live = Live(client.stream)
         self.native_alerts = ApplianceAlerts(client, store, self.appliance.lock)
         self.reports = ApplianceReports(client, store, self.appliance.lock)
         if self.snmp.community:
@@ -225,7 +228,7 @@ class Overview:
                 {f"{k}@{unit}": v for k, v in one["settings"]["levels"].items()}
             )
             for a in one["alerts"]["recent"]:
-                recent.append({**a, "label": f"{app.name}: {a['label']}"})
+                recent.append({**a, "label": f"{app.name}: {a['label']}", "unit": unit})
             if one["alerts"]["error"]:
                 errors.append(one["alerts"]["error"])
         now = time.time_ns() // 1_000_000
@@ -351,6 +354,8 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/speaker-test": self._play,
                 "/api/alert-test": self._test_alert,
                 "/api/alert-seen": self._mark_seen,
+                "/api/alert-clear": self._clear_alerts,
+                "/api/netbotz-alerts/clear": self._clear_native,
                 "/api/config/read": self._read_config,
                 "/api/config/save": self._save_config,
                 "/api/alerting/read": self._read_alerting,
@@ -442,6 +447,23 @@ class Handler(BaseHTTPRequestHandler):
         if not app.store.mark_seen(sensor, number, time.time_ns() // 1_000_000):
             return self._json({"error": "this alert has changed or is over"}, 409)
         self._json({"active": app.store.active_alerts()})
+
+    def _clear_alerts(self, app: App, body: dict[str, Any]) -> None:
+        numbers = body.get("alerts")
+        good = isinstance(numbers, list) and 0 < len(numbers) <= 500
+        if not good or not all(type(n) is int and 0 < n < 2**53 for n in numbers or ()):
+            return self._json({"error": "which alerts?"}, 400)
+        app.store.clear_alerts(numbers or [], time.time_ns() // 1_000_000)
+        self._json({"ok": True})
+
+    def _clear_native(self, app: App, body: dict[str, Any]) -> None:
+        """Changes only what this dashboard shows, so the login is enough."""
+        try:
+            self._json(app.native_alerts.clear(body))
+        except Stale as exc:
+            self._json({"error": str(exc)}, 409)
+        except ConfigRefused as exc:
+            self._json({"error": str(exc)}, 400)
 
     def _config_allowed(self) -> bool:
         if not self.site.config.allow_config:
@@ -547,6 +569,26 @@ class Handler(BaseHTTPRequestHandler):
             Content_Disposition='attachment; filename="netbotz-history.csv"',
         )  # fmt: skip
 
+    def _live(self, pictures: Viewer) -> None:
+        """Pictures one after the other, each with its length in front of it, because not
+        every browser can show the format that the appliance itself uses."""
+        started = False
+        try:
+            first = next(pictures)  # so that an early problem gets a proper answer
+            started = True
+            self._head(200, "application/octet-stream", Connection="close")
+            picture: bytes | None = first
+            while picture is not None:
+                self.wfile.write(len(picture).to_bytes(4, "big") + picture)
+                picture = next(pictures, None)
+            self.wfile.write(bytes(4))  # no length: paused, as opposed to cut off
+            self._goodbye()
+        except ApplianceError:
+            if not started:
+                raise
+        finally:
+            pictures.close()
+
     def _export_many(self, page: App | Overview, query: dict[str, str], wanted: list[str]) -> None:
         """One row for each reading of any number of sensors."""
         start, end = self._range(query)
@@ -571,6 +613,10 @@ class Handler(BaseHTTPRequestHandler):
         )  # fmt: skip
         for part in parts:
             self.wfile.write(part)
+        self._goodbye()
+
+    def _goodbye(self) -> None:
+        """Tell the browser that this answer ended as it should."""
         if isinstance(self.connection, ssl.SSLSocket):
             self.connection.settimeout(5)
             with contextlib.suppress(OSError, ValueError):  # the browser may be gone already
@@ -629,7 +675,7 @@ class Handler(BaseHTTPRequestHandler):
                 }
             )
         if match := CAMERA_RE.fullmatch(path):
-            app, wanted = page.locate(match[1])
+            app, wanted = page.locate(match[2])
             camera = next((c for c in app.collector.cameras if c.id == wanted), None)
             if camera is None:
                 raise NotFound
@@ -638,6 +684,8 @@ class Handler(BaseHTTPRequestHandler):
             resolution = query.get("res", camera.resolutions[0])
             if resolution not in camera.resolutions:
                 raise ValueError("unsupported resolution")
+            if match[1] == "live":
+                return self._live(app.live.watch(camera.id, resolution))
             return self._send(200, app.client.frame(camera.id, resolution), "image/jpeg")
         if (match := SNAPSHOT_RE.fullmatch(path)) and isinstance(page, App):
             try:

@@ -167,6 +167,16 @@ nbq '<variable-query><type-class-query class="nbEnclosure"/></variable-query>'
 
 ---
 
+### Live pictures
+
+`GET /imgstreams/CAMERA/640x480/campic.jpg?interval=100` never ends. It sends one JPEG
+after the other as `multipart/x-mixed-replace`, with the smallest time between two in
+milliseconds. Our unit managed about 7 a second at 640x480 and 6 at 1280x1024, which is
+twice as many as with single pictures. ⚠️ A camera that does not exist also gets the
+status 200, and a picture that is no use.
+
+---
+
 ## 🗂️ Useful classes
 
 | Class | Holds |

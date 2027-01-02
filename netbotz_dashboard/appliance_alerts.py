@@ -81,7 +81,7 @@ class ApplianceAlerts(Changes):
         self._remember(snap)
         names = {v.get("varid"): label_of(v) for n in ("nbSensor", "nbEnclosure", "nbErrorType")
                  for v in snap.of(n)}  # fmt: skip
-        alerts = []
+        alerts, cleared = [], self._store.cleared()
         for variable in snap.of("nbErrorCond"):
             found, varid = fields_of(variable.find("struct-val")), variable.get("varid", "")
             started, ended = _whole(found.get("starttime")), _whole(found.get("resolvetime"))
@@ -91,6 +91,7 @@ class ApplianceAlerts(Changes):
             alerts.append(
                 {
                     "id": varid, "version": _version(variable), "resolved": over,
+                    "cleared": over and varid in cleared,
                     "label": label_of(variable),
                     "text": _words(slot_of(variable, "nbDescription")),
                     "kind": names.get(text_of(found.get("errortype")), ""),
@@ -125,6 +126,18 @@ class ApplianceAlerts(Changes):
             "id": varid, "graph": graph, "count": count, "label": label_of(variable),
             "times": [t - offset if t is not None else None for t in times] if not graph else [],
         }  # fmt: skip
+
+    def clear(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Take alerts that are over off our list, or put them back. The NetBotz itself
+        is not changed."""
+        ids, back = body.get("ids"), body.get("back") is True
+        if not isinstance(ids, list) or not ids or len(ids) > 500:
+            raise ConfigRefused("which alerts?")
+        over = {a["id"] for a in self.read()["alerts"] if a["resolved"]}
+        if not all(isinstance(i, str) and i in over for i in ids):
+            raise Stale("One of them is not over, or is gone. Only alerts that are over can go.")
+        self._store.set_cleared(ids, None if back else self._now())
+        return {"ok": True}
 
     # ---- Pictures ----
 

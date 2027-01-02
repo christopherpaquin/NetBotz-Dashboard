@@ -3,6 +3,7 @@ two units of the same model do."""
 
 import base64
 import json
+import sqlite3
 import ssl
 import threading
 import urllib.error
@@ -17,6 +18,7 @@ from netbotz_dashboard.config import ConfigError, load
 from netbotz_dashboard.server import Server, Site, tls_context
 from netbotz_dashboard.settings import PageSettings, Settings
 from netbotz_dashboard.setup_env import complete_device, set_password
+from netbotz_dashboard.store import Store
 
 CAM = "nbOwlEnc_0_CAMERA"
 
@@ -80,8 +82,8 @@ def two(cert, tmp_path, monkeypatch):
 
     call.site = pages
     yield call, fakes, units, conf
-    server.shutdown()
     for closing in (server, *(f.server for f in fakes)):
+        closing.shutdown()  # only closing it would leave its thread spinning
         closing.server_close()
 
 
@@ -313,3 +315,40 @@ def test_trend_setting_works_on_the_overview(two):
     body = {"version": now["version"], "settings": {"trend": {"nbTemp@attic": "off"}}}
     assert call("/api/settings", body, "PUT")[1]["trend"] == {"nbTemp@attic": "off"}
     assert call("/d/attic/api/status")[1]["settings"]["trend"] == {}
+
+
+def test_clearing_entries_of_the_alert_list(two):
+    call, _, units, _ = two
+    store = units[1].app.store
+    store.record_alerts(NOW, [("nbTemp", "T", 1, "is x", 2, None)], [])
+    store.record_alerts(NOW + 1, [("nbTemp", "T", 2, "is y", 2, None)], [])
+    rows = call("/api/status")[1]["alerts"]["recent"]
+    assert [(r["text"], r["unit"]) for r in rows] == [("is y", "attic"), ("is x", "attic")]
+    path, body = "/d/attic/api/alert-clear", {"alerts": [rows[1]["id"]]}
+    assert call(path, body, "POST", login=None)[0] == 401
+    assert call("/api/alert-clear", body, "POST")[0] == 404  # belongs to one unit
+    for bad in ({}, {"alerts": []}, {"alerts": ["1"]}, {"alerts": [True]}, {"alerts": [10**30]},
+                {"alerts": 1}, {"alerts": [1] * 501}):  # fmt: skip
+        assert call(path, bad, "POST")[0] == 400
+    waiting = len(store.waiting_alerts())
+    assert call(path, body, "POST")[0] == 200
+    status = call("/d/attic/api/status")[1]["alerts"]
+    assert [r["text"] for r in status["recent"]] == ["is y"]
+    assert set(status["active"]) == {"nbTemp"}  # the problem itself stays visible
+    assert len(store.waiting_alerts()) == waiting  # and its message is still sent
+
+
+def test_an_older_database_learns_to_clear(tmp_path):
+    path = tmp_path / "h.db"
+    old = sqlite3.connect(path)
+    old.executescript(
+        "CREATE TABLE alert (id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER NOT NULL,"
+        " sensor TEXT NOT NULL, label TEXT NOT NULL, level INTEGER NOT NULL, text TEXT NOT NULL,"
+        " sent INTEGER NOT NULL, error TEXT);"
+        "INSERT INTO alert VALUES (1, 5, 's', 'L', 1, 'is x', 1, NULL);"
+    )
+    old.close()
+    store = Store(path)
+    assert len(store.recent_alerts()) == 1
+    store.clear_alerts([1], NOW)
+    assert store.recent_alerts() == [] and Store(path).recent_alerts() == []

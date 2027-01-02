@@ -167,6 +167,28 @@ def test_what_cannot_be_resolved(unit):
     assert not unit.writes
 
 
+def test_clearing(unit):
+    shown = {a["id"]: a["cleared"] for a in unit.alerts.read()["alerts"]}
+    assert shown == {"nbErrorCond_1": False, "nbErrorCond_2": False}
+    for bad in (["nbErrorCond_1"], ["nbErrorCond_2", "nbGone"], [5], [["x"]]):
+        with pytest.raises(Stale):  # one still lasts, and others do not exist
+            unit.alerts.clear({"ids": bad})
+    for bad in ({}, {"ids": []}, {"ids": "nbErrorCond_2"}, {"ids": ["x"] * 501}):
+        with pytest.raises(ConfigRefused):
+            unit.alerts.clear(bad)
+    unit.alerts.clear({"ids": ["nbErrorCond_2"]})
+    assert [a["cleared"] for a in unit.alerts.read()["alerts"]] == [False, True]
+    unit.alerts.clear({"ids": ["nbErrorCond_2"], "back": True})
+    assert [a["cleared"] for a in unit.alerts.read()["alerts"]] == [False, False]
+    assert not unit.writes  # nothing changes in the appliance
+
+
+def test_the_list_of_cleared_alerts_does_not_grow_forever(unit):
+    unit.store.set_cleared(["old"], NOW - 31 * 86_400_000)
+    unit.store.set_cleared(["new"], NOW)
+    assert unit.store.cleared() == {"new"}
+
+
 # ---- Reports ----
 
 
@@ -361,6 +383,11 @@ def test_over_https(two):  # noqa: F811
     assert call(f"/d/attic{file}") == (200, JPEG)
     for bad in ("nbFileSet_1/2", "nbFileSet_1/x", "nbFileSet_9/0", "../config/0", "nbTemp/0"):
         assert call(f"/d/attic/alert-file/{bad}")[0] == 404
+    clear = "/d/attic/api/netbotz-alerts/clear"
+    assert call(clear, {"ids": ["nbErrorCond_2"]}, "POST", login=None)[0] == 401
+    assert call(clear, {"ids": ["nbErrorCond_1"]}, "POST")[0] == 409
+    assert call(clear, {}, "POST")[0] == 400
+    assert call(clear, {"ids": ["nbErrorCond_2"]}, "POST")[0] == 200
     body = {"id": "nbErrorCond_1", "version": data["alerts"][0]["version"], "note": "ok"}
     call.site.config = dataclasses.replace(call.site.config, allow_config=False)
     for path in posts:

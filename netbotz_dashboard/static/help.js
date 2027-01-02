@@ -216,7 +216,12 @@ const HELP = {
   "device.delay": "Waits before the first picture, for example until a light is on. Only possible without pictures from before the alert.",
   "device.max_percent": "Limits how fast live pictures can be for everyone who watches. Lower it if the NetBotz becomes slow.",
   "device.max_mode": "The largest live picture that anyone can choose. Lower it if the NetBotz becomes slow.",
+  // Live view
+  "live.size": "The largest size shows the most detail and is best for focusing, but is a little slower. This does not change the size in the widget.",
+  "live.zoom": "Enlarges a part of the picture. Drag the picture to look at another part. For focusing, use the largest size and 2× or more.",
+  "live.focus": "How sharp the middle of what you see is. Point the camera at something with fine detail, such as print, in good light. Turn the lens slowly until the bar reaches its highest mark. Keep everything still, because motion changes it too.",
   // Alerts of the NetBotz, reports, and export
+  "alerts.clear": "Takes an alert that is over off this list, for everyone. Nothing is deleted in the NetBotz. A problem that is still there stays visible: mark it as seen or as resolved instead.",
   "alerts.resolve": "For thresholds that wait for someone to confirm them, or if you have seen enough of an alert. Everyone with the login can do it, and the name of the dashboard's user is noted.",
   "alerts.note": "What was wrong or what you did, for example: fan replaced. It is kept as long as the alert.",
   "report.enable": "Turn it off to keep the settings without sending anything.",

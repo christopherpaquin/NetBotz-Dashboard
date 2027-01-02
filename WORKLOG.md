@@ -83,3 +83,15 @@
 **Decision:** Alerts open in a window of their own from the Alerts list instead of being a new kind of widget, and are not copied into our database. An export ends with a proper TLS goodbye.
 **Why:** A new widget would need changes to every saved layout. Chrome and curl treat a download of unknown length as cut off without that goodbye. Resolving an alert silences it until the reading was fine again, which we saw on the real unit, so the page says it.
 **Progress:** Ports and the beeper now work on the real unit too. Next: administration (users, clock, region, log, proxy, ports of the web server, backup).
+
+## 2027-01-02 12:20
+**Task:** Live view of the camera, for focusing.
+**Decision:** Use the camera's own stream instead of asking for single pictures, and send pictures to the browser with their length in front. Added zoom and a sharpness meter, which the owner did not ask for by name.
+**Why:** The stream is twice as fast and leaves the connection for readings free. Not every browser on phones shows the format of the appliance. Focusing by eye on a phone is hard.
+**Progress:** The administration settings come next, in the split that the owner approved.
+
+## 2027-01-02 12:52
+**Task:** Clear single alerts from the lists.
+**Decision:** Clearing hides an alert in the dashboard for everyone and writes nothing to the appliance. An alert of the appliance can be cleared only once it is over.
+**Why:** The appliance offers no way to delete an alert; it forgets them after about a day. Hiding one that is still going on would hide a real problem, and for that there are "mark as seen" and "resolve".
+**Progress:** Test fixtures now stop their servers before closing them. Closing alone left threads spinning and slowed the whole test run.

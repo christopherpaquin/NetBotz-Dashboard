@@ -174,6 +174,16 @@ function gaugeInto(w, s) {
   w.body.replaceChildren(el("div", { className: "gauge" }, g, el("div", { className: "big" }, show(s, s.value)), ...(n === null ? [] : [levelTag(n)])));
   markLevel(w, s);
 }
+// Takes entries off the list for everyone. Each belongs to one unit.
+async function clearLog(w, rows) {
+  const units = new Map();
+  for (const r of rows) units.set(r.unit, [...(units.get(r.unit) || []), r.id]);
+  try {
+    for (const [unit, alerts] of units) await call(`${unit ? `d/${unit}/` : ""}api/alert-clear`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ alerts }) });
+    state.alerts.recent = state.alerts.recent.filter((r) => !rows.some((x) => x.id === r.id && x.unit === r.unit)); w.note = "";
+  } catch (e) { w.note = `Not cleared: ${e.message}`; setTimeout(() => { w.note = ""; w.update(); }, 8000); }
+  w.update();
+}
 function activeAlert(w, key, level, text) {
   const a = state.alerts.active[key], line = el("span", {}, levelTag(level), ` ${text}`);
   // The NetBotz's own alarms are not kept here, so they cannot be marked.
@@ -213,7 +223,7 @@ function alertsInto(w) {
     try { await call("api/alert-test", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }); w.note = "Test sent. Check Slack."; } catch (e) { w.note = `Not sent: ${e.message}`; }
     note.textContent = w.note; setTimeout(() => { w.note = ""; w.update(); }, 10500);
   };
-  w.body.replaceChildren(...head, el("div", { className: "row" }, note, ...native, choose, test), el("table", {}, el("tbody", {}, ...a.recent.map((r) => el("tr", {}, el("td", {}, when(r.ms)), el("td", {}, levelTag(r.level)), el("td", {}, `${r.label} ${r.text}`), el("td", { className: "sub" }, sent(r)))))));
+  w.body.replaceChildren(...head, el("div", { className: "row" }, note, ...native, choose, test, ...(a.recent.length > 1 ? [el("button", { onclick: () => confirm(`Clear all ${a.recent.length} entries from this list, for everyone?`) && clearLog(w, a.recent) }, "Clear all")] : []), ...(a.recent.length ? helpFor("alerts.clear", "Clear") : [])), el("table", {}, el("tbody", {}, ...a.recent.map((r) => el("tr", {}, el("td", {}, when(r.ms)), el("td", {}, levelTag(r.level)), el("td", {}, `${r.label} ${r.text}`), el("td", { className: "sub" }, sent(r)), el("td", {}, el("button", { onclick: () => clearLog(w, [r]), ariaLabel: `Clear: ${r.label} ${r.text}` }, "Clear")))))));
 }
 
 function openMessages() {
@@ -271,7 +281,7 @@ function cameraWidget(w, unit) {
   const img = el("img", { alt: "Live camera" }), error = el("p", { hidden: true });
   const pick = el("select", { ariaLabel: "Camera" }), size = el("select", { ariaLabel: "Picture size" });
   w.body.append(el("div", { className: "frame" }, img, error));
-  w.title.after(el("div", { className: "row" }, pick, size, ...helpFor("edit.picture", "picture size")));
+  w.title.after(el("div", { className: "row" }, pick, size, ...helpFor("edit.picture", "picture size"), el("button", { onclick: () => camera && openLive(camera), disabled: editing }, "Live view")));
   let camera = null, alive = true;
   const choose = () => {
     camera = mine().find((c) => c.id === pick.value) || mine()[0];

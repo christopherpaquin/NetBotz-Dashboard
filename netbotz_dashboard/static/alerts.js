@@ -22,14 +22,20 @@ function lasted(a) {
 }
 function showRaised(message) {
   stopPlayer(); openAlert = null;
-  const line = (a) => el("div", { className: "native" }, el("div", {}, el("strong", {}, a.text || a.label), el("div", { className: "sub" }, severe(a), ` ${a.pod}. ${a.started === null ? "" : `${when(a.started)}, ${a.resolved ? "lasted" : "for"} ${lasted(a)}`}${a.by ? `. Resolved by ${a.by}` : ""}${a.files.length ? `. ${a.files.map((f) => (f.graph ? "Graph" : `${f.count} pictures`)).join(", ")}` : ""}`)), el("div", { className: "row" }, button("Open", () => showOne(a))));
-  const now = raised.filter((a) => !a.resolved), over = raised.filter((a) => a.resolved);
+  const line = (a) => el("div", { className: "native" }, el("div", {}, el("strong", {}, a.text || a.label), el("div", { className: "sub" }, severe(a), ` ${a.pod}. ${a.started === null ? "" : `${when(a.started)}, ${a.resolved ? "lasted" : "for"} ${lasted(a)}`}${a.by ? `. Resolved by ${a.by}` : ""}${a.files.length ? `. ${a.files.map((f) => (f.graph ? "Graph" : `${f.count} pictures`)).join(", ")}` : ""}`)), el("div", { className: "row" }, button("Open", () => showOne(a)), ...(a.resolved ? [button(a.cleared ? "Put back" : "Clear", () => clearRaised([a], a.cleared))] : [])));
+  const now = raised.filter((a) => !a.resolved), over = raised.filter((a) => a.resolved && !a.cleared), gone = raised.filter((a) => a.cleared);
   const box = (title, list, none) => el("fieldset", {}, el("legend", {}, title), ...(list.length ? list.map(line) : [el("p", {}, none)]));
   $("raised-body").replaceChildren(el("p", { className: "say", role: "status" }, message || ""),
     el("p", { className: "sub" }, "These come from the thresholds inside the NetBotz, which you set under Configure, Alerting. It forgets them about a day after they are over, and when it restarts."),
-    box("Now", now, "Nothing is wrong."), box("Over", over, "None in the last day."));
+    box("Now", now, "Nothing is wrong."), box("Over", over, gone.length ? "None left." : "None in the last day."),
+    ...(over.length ? [el("div", { className: "row" }, ...(over.length > 1 ? [button(`Clear all ${over.length}`, () => clearRaised(over, false))] : []), ...helpFor("alerts.clear", "Clear"))] : []),
+    ...(gone.length ? [el("details", {}, el("summary", {}, `Cleared (${gone.length})`), ...gone.map(line))] : []));
 }
 
+async function clearRaised(list, back) {
+  try { await post("api/netbotz-alerts/clear", { ids: list.map((a) => a.id), back }); await loadRaised(back ? "Put back." : list.length > 1 ? "Cleared." : "Cleared. You find it below until the NetBotz forgets it."); }
+  catch (x) { await loadRaised(`Not changed: ${x.message}`); }
+}
 function showOne(a) {
   stopPlayer(); openAlert = a; clearTimeout(alertsTimer);
   const fact = (name, value) => (value ? [el("tr", {}, el("th", {}, name), el("td", {}, value))] : []);

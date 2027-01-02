@@ -76,6 +76,16 @@
 <dialog id="config"><form method="dialog"><button>Close</button></form><h2 id="config-title">Configure the NetBotz</h2>
   <div id="config-body"></div></dialog>
 
+<dialog id="live"><form method="dialog"><button>Close</button></form><h2 id="live-title">Live view</h2>
+  <div class="row" id="live-tools">
+    <label data-help="live.size">Size <select id="live-size"></select></label>
+    <label data-help="live.zoom">Zoom <select id="live-zoom"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select></label>
+    <button type="button" id="live-full">Full screen</button>
+  </div>
+  <div id="live-picture"><canvas id="live-canvas" width="640" height="480" role="img" aria-label="Live picture"></canvas><p id="live-error" role="status" hidden></p></div>
+  <div class="row"><span id="live-rate" class="sub"></span><button type="button" id="live-again" hidden>Continue</button></div>
+  <div id="live-focus"><span data-help="live.focus">Sharpness</span><div class="meter"><i></i><b></b></div><span id="live-sharp"></span><button type="button" id="live-reset">Start over</button></div></dialog>
+
 <dialog id="raised"><form method="dialog"><button>Close</button></form><h2>Alerts of the NetBotz</h2>
   <div id="raised-body"></div></dialog>
 
@@ -102,5 +112,6 @@
 <script src="app.js"></script>
 <script src="reports.js"></script>
 <script src="alerts.js"></script>
+<script src="live.js"></script>
 </body>
 </html>

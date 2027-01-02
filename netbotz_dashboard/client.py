@@ -9,20 +9,23 @@ the last one.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import hmac
 import http.client
 import re
+import socket
 import ssl
 import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 MAX_RESPONSE = 8 * 1024 * 1024
 AUTH_COOLDOWN = 300.0
+STREAM_PATIENCE = 15.0  # seconds for one complete picture
 ID_RE = re.compile(r"[A-Za-z0-9_.\-]{1,128}")
 RES_RE = re.compile(r"\d{2,4}x\d{2,4}")
 
@@ -239,6 +242,65 @@ def parse_product(document: bytes) -> dict[str, str]:
     }
 
 
+class Stream:
+    """Pictures from an answer that never ends. Each is a part of its own, and is
+    complete once the next boundary arrives. `cancel` ends it from another thread: at
+    once, or while still connecting, after the timeout of the client at the latest."""
+
+    def __init__(self, client: Client, path: str) -> None:
+        self._client, self._path = client, path
+        self._socket: socket.socket | None = None
+        self._lock = threading.Lock()
+        self._cancelled = False
+
+    def __iter__(self) -> Iterator[bytes]:
+        connection = None
+        try:
+            connection = self._client.open_stream(self._path)
+            with self._lock:
+                # Kept here, because the connection lets go of it once the answer starts
+                self._socket = connection.sock
+                if self._cancelled:
+                    return
+            response = connection.getresponse()
+            self._client.check_stream(response.status)
+            yield from self._frames(response)
+        except (OSError, ValueError, AttributeError, http.client.HTTPException) as exc:
+            # Cutting a connection off while it is being read can look like any of these.
+            if not self._cancelled:
+                raise ApplianceError(f"cannot reach the appliance: {exc}") from exc
+        finally:
+            with self._lock:
+                self._socket = None
+            if connection is not None:
+                connection.close()
+
+    def cancel(self) -> None:
+        with self._lock:
+            self._cancelled = True
+            if self._socket is not None:
+                with contextlib.suppress(OSError, ValueError):
+                    self._socket.shutdown(socket.SHUT_RDWR)
+
+    def _frames(self, response: http.client.HTTPResponse) -> Iterator[bytes]:
+        match = re.search(r'boundary="?([^";]{1,70})"?', response.getheader("Content-Type") or "")
+        if match is None:
+            raise ApplianceError("appliance did not return a live view")
+        boundary, buffer, since = b"--" + match[1].encode(), b"", time.monotonic()
+        while (data := response.read1(65536)) and not self._cancelled:
+            buffer += data
+            *parts, buffer = buffer.split(boundary)
+            for part in parts:
+                start = part.find(b"\xff\xd8")
+                if start >= 0:
+                    yield part[start:].rstrip(b"\r\n")
+                    since = time.monotonic()
+            if len(buffer) > MAX_RESPONSE:
+                raise ApplianceError("appliance response was too large")
+            if time.monotonic() - since > STREAM_PATIENCE:
+                raise ApplianceError("the camera sends no pictures")
+
+
 class Client:
     """One request at a time, shared by polling, live view, and snapshots."""
 
@@ -442,6 +504,27 @@ class Client:
             return self._get_locked(f"/capture/{file_set}/file{number:d}.jpg")
         finally:
             self._lock.release()
+
+    def stream(self, camera: str, resolution: str) -> Stream:
+        """Pictures as fast as the camera sends them. This has a connection of its own,
+        so readings go on meanwhile."""
+        if not ID_RE.fullmatch(camera) or not RES_RE.fullmatch(resolution):
+            raise ValueError("bad camera or resolution")
+        return Stream(self, f"/imgstreams/{camera}/{resolution}/campic.jpg?interval=100")
+
+    def open_stream(self, path: str) -> http.client.HTTPConnection:
+        if self._clock() < self._blocked_until:
+            raise AuthError("appliance rejected the login; waiting before trying again")
+        connection = self._connect()
+        connection.request("GET", path, headers=self._headers)
+        return connection
+
+    def check_stream(self, status: int) -> None:
+        if status in (401, 403):
+            self._blocked_until = self._clock() + AUTH_COOLDOWN
+            raise AuthError("appliance rejected the login")
+        if status != 200:
+            raise ApplianceError(f"appliance answered HTTP {status}")
 
     def _test(self, path: str) -> None:
         self._acquire()

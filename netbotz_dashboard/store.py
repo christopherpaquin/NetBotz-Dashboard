@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS alert (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER NOT NULL, sensor TEXT NOT NULL,
   label TEXT NOT NULL, level INTEGER NOT NULL, text TEXT NOT NULL,
   sent INTEGER NOT NULL, error TEXT);
+CREATE TABLE IF NOT EXISTS cleared (id TEXT PRIMARY KEY, ms INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS config_change (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER NOT NULL, section TEXT NOT NULL,
   before TEXT NOT NULL, wanted TEXT NOT NULL, after TEXT, outcome TEXT NOT NULL);
@@ -51,6 +52,9 @@ class Store:
             for column in ("alert", "seen_ms", "sounded_ms"):
                 if column not in have:
                     self._db.execute(f"ALTER TABLE alert_level ADD COLUMN {column} INTEGER")
+            have = {r["name"] for r in self._db.execute("PRAGMA table_info(alert)")}
+            if "cleared_ms" not in have:
+                self._db.execute("ALTER TABLE alert ADD COLUMN cleared_ms INTEGER")
             self._db.execute(
                 "UPDATE alert_level SET alert=COALESCE((SELECT MAX(id) FROM alert a WHERE a.sensor="
                 "alert_level.sensor AND a.level>0), 0) WHERE alert IS NULL"  # 0: log entry expired
@@ -306,8 +310,38 @@ class Store:
 
     def recent_alerts(self, limit: int = 50) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._db.execute("SELECT * FROM alert ORDER BY id DESC LIMIT ?", (limit,))
+            rows = self._db.execute(
+                "SELECT id, ms, sensor, label, level, text, sent, error FROM alert"
+                " WHERE cleared_ms IS NULL ORDER BY id DESC LIMIT ?",
+                (limit,),
+            )
             return [dict(r) for r in rows.fetchall()]
+
+    def clear_alerts(self, numbers: list[int], now: int) -> None:
+        """Take entries off the list. They stay in the database, and a message that is
+        still to be sent is sent all the same."""
+        with self._lock, self._db:
+            self._db.executemany(
+                "UPDATE alert SET cleared_ms=? WHERE id=? AND cleared_ms IS NULL",
+                [(now, n) for n in numbers],
+            )
+
+    def cleared(self) -> set[str]:
+        """Alerts of the appliance that someone took off the list."""
+        with self._lock:
+            return {r["id"] for r in self._db.execute("SELECT id FROM cleared")}
+
+    def set_cleared(self, ids: list[str], now: int | None) -> None:
+        """None puts them back."""
+        with self._lock, self._db:
+            if now is None:
+                self._db.executemany("DELETE FROM cleared WHERE id=?", [(i,) for i in ids])
+                return
+            self._db.executemany(
+                "INSERT OR IGNORE INTO cleared VALUES (?,?)", [(i, now) for i in ids]
+            )
+            # The appliance itself forgets its alerts after about a day
+            self._db.execute("DELETE FROM cleared WHERE ms<?", (now - 30 * 86_400_000,))
 
     def begin_config_change(self, ms: int, section: str, before: str, wanted: str) -> int:
         with self._lock, self._db:

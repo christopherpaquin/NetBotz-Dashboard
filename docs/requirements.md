@@ -79,3 +79,9 @@ See [How to query a NetBotz](appliance-api.md).
   so `ALLOW_CONFIG=false` prevents it.
 - The export has one row for each stored reading. It reads the database in small parts, so
   a slow download never holds up new readings.
+- Clearing an alert hides it in the dashboard for everyone and never writes to the
+  appliance. An alert of the appliance can be cleared only when it is over, and can be
+  put back.
+- The live view opens one stream per camera and size, however many people watch. Everyone
+  gets the newest picture, so a slow phone skips some. At most 8 viewers, 2 streams, and
+  10 minutes at a time.

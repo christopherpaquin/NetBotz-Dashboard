@@ -181,6 +181,8 @@ class AlertingUnit:
         self.now, self.mode = now, "ok"
         self.writes, self.tests, self.secrets, self.jpeg = [], [], [], b""
         self.captures, self.captured = [], {}
+        self.streams = self.left = 0
+        self.film = lambda: iter(())
         unit = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -197,6 +199,8 @@ class AlertingUnit:
                 path = urllib.parse.unquote(self.path)
                 if path.startswith("/images/") and unit.jpeg:
                     return self.answer(unit.jpeg)
+                if path.startswith("/imgstreams/"):
+                    return self.stream()
                 if path.startswith("/capture/"):
                     unit.captures.append(path)
                     return self.answer(unit.captured.get(path.split("/")[2], unit.jpeg))
@@ -204,6 +208,20 @@ class AlertingUnit:
                     unit.tests.append(path)
                     return self.answer(b"OK")
                 return self.answer(unit.query(path.split("QUERY=")[1]))
+
+            def stream(self):
+                self.send_response(200)
+                kind = "multipart/x-mixed-replace;boundary=NetBotzBoundary"
+                self.send_header("Content-Type", kind)
+                self.end_headers()
+                unit.streams += 1
+                try:
+                    for picture in unit.film():
+                        head = b"--NetBotzBoundary\r\nContent-type: image/jpeg\r\n\r\n"
+                        self.wfile.write(head + picture + b"\r\n")
+                    self.wfile.write(b"--NetBotzBoundary--")
+                except OSError:
+                    unit.left += 1
 
             def do_POST(self):
                 raw = self.rfile.read(int(self.headers["Content-Length"])).decode()
