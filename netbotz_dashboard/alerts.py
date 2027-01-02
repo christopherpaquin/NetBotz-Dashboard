@@ -113,8 +113,14 @@ class Alerter:
     def __init__(self, store: Any, settings: Any, started_ms: int, deliver: bool) -> None:
         self._store, self._settings = store, settings
         self._started, self._deliver = started_ms, deliver
+        self._grace = 0
         # sensor -> (rule text, severity it may change to, since when)
         self._waiting: dict[str, tuple[str, int, int]] = {}
+
+    def expect_restart(self, now: int) -> None:
+        """The unit will restart because of a change made here. That takes up
+        to five minutes, so an outage counts only after twice as long."""
+        self._grace = now + OUTAGE_MS
 
     def _held(self, key: str, rule: str, level: int, now: int, hold: int) -> bool:
         """True once a new level has lasted `hold` milliseconds."""
@@ -146,7 +152,7 @@ class Alerter:
         if APPLIANCE not in active:
             # Time when this program was not running is not an outage. But a
             # restart during an outage must not look like a recovery.
-            last = max(last, self._started)
+            last = max(last, self._started, self._grace)
         down = 2 if now - last > OUTAGE_MS else 0
         if down != active.get(APPLIANCE, 0):
             text = "has stopped answering" if down else "is answering again"

@@ -25,13 +25,23 @@ CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
         "auto",
         "light",
         "dark",
+        "grafana",
+        "ubuntu",
+        "ubuntu-light",
+        "nord",
+        "dracula",
+        "solarized",
+        "solarized-light",
+        "gruvbox",
+        "synthwave",
+        "ocean",
         "midnight",
         "slate",
+        "panels",
         "terminal",
         "amber",
         "paper",
         "contrast",
-        "panels",
     ),
     ("camera", "rotate"): ("0", "90", "180", "270"),
     ("camera", "flip"): ("none", "horizontal", "vertical"),
@@ -42,7 +52,8 @@ WIDGET_RE = re.compile(
     r"(@[a-z0-9][a-z0-9-]{0,31})?"
 )
 SENSOR_RE = re.compile(r"[A-Za-z0-9_.\-]{1,128}")
-SECTIONS = ("display", "camera", "levels", "messages", "layout")
+SIZE_RE = re.compile(r"[0-9]{2,4}x[0-9]{2,4}")
+SECTIONS = ("display", "camera", "levels", "messages", "layout", "phone")
 COLUMNS, MAX_ROW, MAX_HEIGHT, MAX_WIDGETS = 12, 500, 40, 200
 BACKUPS = 10
 
@@ -62,13 +73,18 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
     sections = {name: data.get(name, {}) for name in SECTIONS}
     if not all(isinstance(s, dict) for s in sections.values()):
         raise SettingsError("malformed section")
-    known = {"display": {"title", "time_zone"}, "camera": {"refresh"}}
+    known = {
+        "display": {"title", "time_zone"},
+        "camera": {"refresh", "size"},
+        "phone": {"order", "hidden"},
+    }
     clean: dict[str, dict[str, Any]] = {
         "display": {},
         "camera": {},
         "levels": {},
         "messages": {"all": "on", "appliance": "on", "pods": "on"},
         "layout": {},
+        "phone": {},
     }
     for section, extra in known.items():
         allowed = extra | {k for s, k in CHOICES if s == section}
@@ -95,6 +111,20 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
     if not re.fullmatch(r"[0-9]{1,2}", refresh) or not 1 <= int(refresh) <= 60:
         raise SettingsError("refresh must be 1 to 60 seconds")
     clean["camera"]["refresh"] = int(refresh)
+
+    size = str(sections["camera"].get("size") or "640x480")
+    if not SIZE_RE.fullmatch(size):
+        raise SettingsError("size must look like 640x480")
+    clean["camera"]["size"] = size
+    for key in ("order", "hidden"):
+        names = sections["phone"].get(key) or []
+        names = names.split() if isinstance(names, str) else names
+        if not isinstance(names, list) or len(names) > MAX_WIDGETS:
+            raise SettingsError(f"[phone] {key} must be a list of widgets")
+        for widget in names:
+            if not isinstance(widget, str) or not WIDGET_RE.fullmatch(widget):
+                raise SettingsError(f"[phone] unknown widget: {str(widget)[:60]}")
+        clean["phone"][key] = list(dict.fromkeys(names))
 
     if len(sections["levels"]) > MAX_WIDGETS:
         raise SettingsError("too many warning levels")

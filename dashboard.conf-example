@@ -16,7 +16,9 @@ time_format = 24h
 date_format = ymd
 # A name such as America/New_York, or "browser" to use each viewer's own
 time_zone = browser
-# auto, light, dark, midnight, slate, terminal, amber, paper, contrast or panels
+# One of: auto, light, dark, grafana, ubuntu, ubuntu-light, nord, dracula,
+# solarized, solarized-light, gruvbox, synthwave, ocean, midnight, slate,
+# panels, terminal, amber, paper, contrast
 theme = auto
 
 [camera]
@@ -24,6 +26,8 @@ theme = auto
 rotate = 0
 # Mirror image: none, horizontal or vertical
 flip = none
+# Picture size. Choosing one on the page changes this too
+size = 640x480
 # Seconds between pictures, 1 to 60
 refresh = 1
 
@@ -53,3 +57,10 @@ pods = on
 # Widgets: camera, status, motion, device, alerts, gauge:SENSOR,
 # value:SENSOR, chart:SENSOR, and sample:TYPE
 # (a preview with made-up data for a sensor you do not have)
+
+[phone]
+# On a phone, widgets are in one column. Name them here in the order you want;
+# the others follow. Hidden ones show only on larger screens. Arranging them in
+# the page on a phone changes this, and never the layout above.
+order =
+hidden =

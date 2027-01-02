@@ -176,14 +176,3 @@ bare_path() {
   [ "$status" -eq 0 ]
   grep -qF "ExecStart=\"$bare/python3.11\" " "$HOME/.config/systemd/user/netbotz-dashboard.service"
 }
-
-@test "set-admin-password must differ from the dashboard password" {
-  copy_repo
-  run "$copy/install.sh" --set-password <<< "first password"
-  [ "$status" -eq 0 ]
-  run "$copy/install.sh" --set-admin-password <<< "first password"
-  [ "$status" -ne 0 ]
-  run "$copy/install.sh" --set-admin-password <<< "second password"
-  [ "$status" -eq 0 ]
-  grep -qx 'ADMIN_PASSWORD=second password' "$deployed/config.env"
-}

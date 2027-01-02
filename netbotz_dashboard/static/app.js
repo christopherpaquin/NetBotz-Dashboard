@@ -78,6 +78,8 @@ function drawUnits() {
 // ---- Sensors ----
 const isNumeric = (s) => !s.states.length;
 const isTemp = (s) => /degc|celsius/i.test(s.unit);
+// Each kind of reading has its own color of the theme.
+const hue = (s) => (/DewPoint/.test(s.kind) ? 3 : isTemp(s) ? 1 : /pct|percent/i.test(s.unit) ? 2 : 1);
 const isRate = (s) => s.unit === "bit/s";
 function rate(v) {
   const [size, name] = v >= 1e9 ? [1e9, "Gb/s"] : v >= 1e6 ? [1e6, "Mb/s"] : v >= 1e3 ? [1e3, "kb/s"] : [1, "b/s"];
@@ -235,6 +237,17 @@ function orient(img, camera) {
   img.style.transform = `${{ none: "", horizontal: "scaleX(-1) ", vertical: "scaleY(-1) " }[flip]}rotate(${rotate}deg)`;
   return img;
 }
+async function saveCameraSize(unit, size) {
+  const base = unit ? `d/${unit}/` : "";
+  for (let attempt = 0; ; attempt++) {
+    const { settings } = await call(`${base}api/status`);
+    try {
+      const saved = await call(`${base}api/settings`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: settings.version, settings: { camera: { ...settings.camera, size } } }) });
+      if (unit) { for (const c of state.cameras) if (c.id.endsWith(`@${unit}`)) c.size = size; } else if (!editing) { state.settings = saved; applySaved(); }
+      return;
+    } catch (e) { if (e.code !== 409 || attempt) throw e; }
+  }
+}
 function cameraWidget(w, unit) {
   const mine = () => state.cameras.filter((c) => !unit || c.id.endsWith(`@${unit}`));
   const img = el("img", { alt: "Live camera" }), error = el("p", { hidden: true });
@@ -244,9 +257,18 @@ function cameraWidget(w, unit) {
   let camera = null, alive = true;
   const choose = () => {
     camera = mine().find((c) => c.id === pick.value) || mine()[0];
-    size.replaceChildren(...(camera?.resolutions || []).map((r) => el("option", { value: r, selected: r === "640x480" }, r)));
+    const sizes = camera?.resolutions || [], saved = camera?.size || shown.camera.size;
+    const use = sizes.includes(saved) ? saved : sizes.includes("640x480") ? "640x480" : sizes[0];
+    size.replaceChildren(...sizes.map((r) => el("option", { value: r, selected: r === use }, r)));
+    w.size = saved;
   };
   pick.addEventListener("change", choose);
+  // The size is a setting: it stays until someone chooses another.
+  size.addEventListener("change", async () => {
+    w.size = size.value;
+    if (editing && !unit) { shown.camera.size = size.value; return; }
+    try { await saveCameraSize(unit, size.value); } catch (e) { notice(`The camera size was not saved: ${e.message}`); }
+  });
   w.update = () => {
     const list = mine();
     if (camera) camera = list.find((c) => c.id === camera.id) || camera;
@@ -254,7 +276,7 @@ function cameraWidget(w, unit) {
     if (pick.options.length !== list.length) {
       pick.replaceChildren(...list.map((c) => el("option", { value: c.id }, c.label)));
       choose();
-    }
+    } else if (w.size !== (camera?.size || shown.camera.size) && document.activeElement !== size) choose();
     pick.hidden = list.length < 2;
     img.hidden = camera?.connected === false;
     if (!list.length) { error.textContent = "This NetBotz has no camera."; error.hidden = false; }
@@ -440,7 +462,7 @@ async function chartInto(w, s, load) {
   try {
     const data = await load(...range());
     const box = w.body;
-    box.replaceChildren(lineChart(s, data, Math.max(260, box.clientWidth), matchMedia("(max-width:820px)").matches ? 200 : Math.max(110, box.clientHeight - 2)));
+    box.replaceChildren(lineChart(s, data, Math.max(260, box.clientWidth), matchMedia("(max-width:699px)").matches ? 200 : Math.max(110, box.clientHeight - 2)));
     w.mark = mark; w.drawn = Date.now();
   } catch (e) { if (!w.drawn) w.body.replaceChildren(el("p", { className: "sub" }, `Could not load: ${e.message}`)); }
   finally { w.busy = false; }
@@ -561,6 +583,7 @@ function build(key) {
   } else w.update = () => {
     const s = sensor(id);
     if (!s) return (w.spark = w.speaker = null), body.replaceChildren(el("p", { className: "sub" }, "This sensor has not been seen. It appears here once it is connected."));
+    for (const n of [2, 3]) w.node.classList.toggle(`hue${n}`, hue(s) === n);
     if (type === "chart") return chartInto(w, s, history(id));
     if (type === "gauge") return gaugeInto(w, s);
     if (s.kind === "nbSpeakerPlugSnr" && !onOverview()) return speakerInto(w, s);
@@ -606,20 +629,28 @@ function settle(items, fixed) {
   }
   return placed;
 }
-const narrow = () => matchMedia("(max-width:820px)").matches;
+const narrow = () => matchMedia("(max-width:699px)").matches;
+// On a phone there is one column, with an order of its own.
+function phoneKeys() {
+  const placed = Object.keys(layout).sort((a, b) => layout[a][1] - layout[b][1] || layout[a][0] - layout[b][0]);
+  const first = shown.phone.order.filter((k) => k in layout);
+  return [...first, ...placed.filter((k) => !first.includes(k))].filter((k) => !shown.phone.hidden.includes(k));
+}
 function position() {
-  const keys = Object.keys(layout).sort((a, b) => layout[a][1] - layout[b][1] || layout[a][0] - layout[b][0]);
+  const keys = Object.keys(layout), column = phoneKeys();
   for (const k of keys) {
     const [c, r, w, h] = layout[k], node = widgets.get(k).node;
     node.style.gridColumn = narrow() ? "1" : `${c} / span ${w}`;
     node.style.gridRow = narrow() ? "auto" : `${r} / span ${h}`;
-    node.style.order = narrow() ? keys.indexOf(k) : 0;
+    node.style.order = narrow() ? column.indexOf(k) : 0;
+    node.hidden = narrow() && !column.includes(k);
   }
 }
 function render() {
   const auto = shown.display.title === "auto", p = state.product, plain = auto && !state.name;
   document.title = $("title").textContent = plain ? p.model || "NetBotz" : auto ? state.name : shown.display.title;
-  $("levels-open").hidden = $("config-open").hidden = onOverview(); $("shared-note").hidden = !state.units.length;
+  $("levels-open").hidden = $("config-open").hidden = onOverview();
+  if (!state.config) $("config-open").hidden = true; $("shared-note").hidden = !state.units.length;
   $("model").textContent = plain ? p.name || "" : [p.model, p.name].filter(Boolean).join(", ");
   if (shown.display.theme === "auto") delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = shown.display.theme;
   const keys = Object.keys(layout);
@@ -629,7 +660,7 @@ function render() {
   for (const w of widgets.values()) w.update();
 }
 function applySaved() {
-  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera, levels: state.settings.levels, messages: state.settings.messages });
+  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera, levels: state.settings.levels, messages: state.settings.messages, phone: state.settings.phone });
   base = state.settings.version;
   const saved = state.settings.layout;
   layout = Object.keys(saved).length ? structuredClone(saved) : automatic();
@@ -655,6 +686,11 @@ function sizePicker(key) {
   widgets.get(key).fill = fill; fill();
   return pick;
 }
+function phoneBar(key) {
+  const move = (by) => { const all = phoneKeys(), i = all.indexOf(key), j = i + by; if (j < 0 || j >= all.length) return; [all[i], all[j]] = [all[j], all[i]]; shown.phone = { ...shown.phone, order: all }; position(); widgets.get(key).node.scrollIntoView({ block: "nearest" }); };
+  const hide = () => { shown.phone = { ...shown.phone, hidden: [...shown.phone.hidden, key] }; position(); };
+  return el("div", { className: "phone-bar" }, el("button", { onclick: () => move(-1) }, "▲ Up"), el("button", { onclick: () => move(1) }, "▼ Down"), el("button", { onclick: hide }, "Hide"));
+}
 function showSize(key, on) {
   const node = widgets.get(key).node;
   node.querySelector(".badge")?.remove();
@@ -666,10 +702,12 @@ function decorate(key) {
   const w = widgets.get(key), node = w.node;
   node.tabIndex = 0;
   node.setAttribute("aria-label", `${titleOf(key)}. Arrow keys move, Shift and arrows resize, Delete removes.`);
-  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" }), sizePicker(key)];
-  node.append(...w.extra);
+  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" }), sizePicker(key), phoneBar(key)];
+  node.append(...w.extra.slice(0, 3)); w.title.after(w.extra[3]);
   w.down = (e) => {
-    if (narrow() || e.button || e.target.closest("button.remove, select")) return;
+    if (narrow() || e.button || e.target.closest("button, select")) return;
+    // With a finger, only the title and the corner drag, so the page can scroll.
+    if (e.pointerType === "touch" && !e.target.closest("h2, .sizer")) return;
     e.preventDefault(); node.focus({ preventScroll: true });
     const size = e.target === w.extra[1], origin = layout, first = [...layout[key]], grid = $("grid").getBoundingClientRect();
     const cw = (grid.width - 32 + 12) / COLUMNS, x0 = e.pageX, y0 = e.pageY;
@@ -713,7 +751,7 @@ function setEditing(on) {
   editing = on;
   document.body.classList.toggle("editing", on);
   $("edit").hidden = on; $("edit-bar").hidden = !on; $("edit-help").hidden = !on;
-  $("edit-help").textContent = narrow() ? "Add or remove widgets here. To move and resize them, use a wider screen or turn your phone sideways."
+  $("edit-help").textContent = narrow() ? "Put widgets in the order you want on phones, or hide them there. This does not change the layout on larger screens. Save when you are done."
     : "Drag a widget to move it, or drag its corner to resize it. Everything snaps to the grid. To match sizes exactly, pick “Same size as” from the size menu on a widget; while you resize, widgets of the same size are outlined. Nothing changes for others until you save.";
   for (const [k, w] of widgets) {
     if (on) decorate(k);
@@ -731,7 +769,7 @@ $("save").onclick = async () => {
   $("save").disabled = true;
   try {
     layout = settle(layout);
-    state.settings = await call("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: base, settings: onOverview() ? { display: shown.display, layout } : { ...shown, layout } }) });
+    state.settings = await call("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: base, settings: onOverview() ? { display: shown.display, phone: shown.phone, layout } : { ...shown, layout } }) });
     setEditing(false); notice(); applySaved(); render();
   } catch (e) {
     notice(e.code === 409 ? "Not saved: the settings changed while you were editing. Press Cancel to load them, then make your changes again." : `Not saved: ${e.message}`);
@@ -746,8 +784,9 @@ $("add").onclick = () => {
     layout = settle({ ...layout, [key]: [1, bottom + 1, ...size] });
     render(); $("picker").close(); widgets.get(key).node.scrollIntoView({ block: "center" });
   } }, text);
+  const again = () => narrow() ? shown.phone.hidden.filter((k) => k in layout).map((k) => el("button", { onclick: () => { shown.phone = { ...shown.phone, hidden: shown.phone.hidden.filter((x) => x !== k) }; position(); $("picker").close(); } }, `Show on phones again: ${label(k)}`)) : [];
   const label = (k) => titleOf(k) + (k.startsWith("chart:") ? ": graph" : k.startsWith("gauge:") ? ": gauge" : k.startsWith("unit@") ? ": summary" : k.startsWith("value:") ? ": current reading" : "");
-  $("picker-list").replaceChildren(...real.filter((k) => !(k in layout)).map((k) => button(k, label(k))),
+  $("picker-list").replaceChildren(...again(), ...real.filter((k) => !(k in layout)).map((k) => button(k, label(k))),
     ...Object.entries(onOverview() ? {} : SAMPLES).filter(([t]) => !(`sample:${t}` in layout)).map(([t, d]) => button(`sample:${t}`, `${d.label} (sample; ${d.part})`)));
   $("picker").showModal();
 };
@@ -755,8 +794,17 @@ $("options").onclick = () => {
   // Each camera is set up on its own unit's page.
   for (const n of ["rotate", "flip", "refresh"]) $("settings-form").elements[n].closest("label").hidden = onOverview();
   for (const f of $("settings-form").elements) if (f.name) f.value = (f.name in shown.display ? shown.display : shown.camera)[f.name];
-  $("settings").showModal();
+  markTheme(); $("settings").showModal();
 };
+const THEMES = [["auto", "Same as device"], ["light", "Light"], ["dark", "Dark"], ["grafana", "Grafana style"], ["ubuntu", "Ubuntu style"], ["ubuntu-light", "Ubuntu style, light"], ["nord", "Nord style"], ["dracula", "Dracula style"], ["solarized", "Solarized style, dark"], ["solarized-light", "Solarized style, light"], ["gruvbox", "Gruvbox style"], ["synthwave", "Synthwave"], ["ocean", "Ocean: teal, coral, gold"], ["midnight", "Midnight blue"], ["slate", "Slate"], ["panels", "Control room"], ["terminal", "Green terminal"], ["amber", "Amber terminal"], ["paper", "Paper"], ["contrast", "High contrast"]];
+$("themes").replaceChildren(...THEMES.map(([id, name]) => {
+  const b = el("button", { type: "button", className: "swatch", onclick: () => { const f = $("settings-form").elements.theme; f.value = id; f.dispatchEvent(new Event("change", { bubbles: true })); } },
+    name, el("i", {}, el("b"), el("b"), el("b")));
+  b.dataset.pick = id;
+  if (id !== "auto") b.dataset.theme = id;
+  return b;
+}));
+const markTheme = () => { for (const b of $("themes").children) b.setAttribute("aria-pressed", String(b.dataset.pick === shown.display.theme)); };
 $("zones").replaceChildren(...["browser", ...(Intl.supportedValuesOf?.("timeZone") || [])].map((z) => el("option", { value: z })));
 $("settings-form").addEventListener("change", (e) => {
   const { name, value } = e.target;
@@ -765,7 +813,7 @@ $("settings-form").addEventListener("change", (e) => {
     try { new Intl.DateTimeFormat("en", { timeZone: value }); } catch { e.target.value = shown.display.time_zone; return; }
   }
   if (name in shown.display) shown.display[name] = value; else shown.camera[name] = name === "refresh" ? +value : value;
-  render();
+  render(); markTheme();
 });
 
 // Rough comfort and equipment limits, in Celsius and percent.
@@ -817,6 +865,8 @@ $("levels-form").onsubmit = (e) => {
 // ---- Closer look ----
 let detail = null;
 function openDetail(id) {
+  const one = id === "motion" ? null : sensor(id);
+  for (const n of [2, 3]) $("detail").classList.toggle(`hue${n}`, !!one && hue(one) === n);
   detail = { id, start: state.now - $("hours").value * HOUR, end: state.now };
   $("detail-title").textContent = id === "motion" ? "Motion" : sensorName(sensor(id) || { label: id });
   $("detail").showModal(); drawDetail();
@@ -867,36 +917,17 @@ async function drawDetail() {
 const csv = (id, query) => el("p", {}, el("a", { href: `api/export.csv?sensor=${encodeURIComponent(id)}&${query}`, download: "netbotz-history.csv" }, "Download this range as CSV"));
 
 // ---- Configuration of the NetBotz itself ----
-// The administrator password stays in this variable only, and is forgotten when
-// the dialog closes or after ten minutes.
-let admin = null, adminTimer;
-const post = (path, body) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(60000) });
-const OUTCOMES = { confirmed: "Saved. The NetBotz confirmed the change.", "not confirmed": "Sent, but the NetBotz does not show the change yet. Reload in a minute to check.",
+const post = (path, body) => call(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(90000) });
+const OUTCOMES = { confirmed: "Saved. The NetBotz confirmed the change.", "not confirmed": "Sent, but not confirmed. Reload in a few minutes to check.",
   rejected: "The NetBotz refused this change.", unknown: "The connection broke after sending, so we do not know whether it was saved. Reload to check before trying again." };
-function forgetAdmin() { admin = null; clearTimeout(adminTimer); $("config-body").replaceChildren(); }
-$("config").addEventListener("close", forgetAdmin);
-$("config-open").onclick = () => { if (!state) return; $("config-title").textContent = `Configure ${$("title").textContent}`; askAdmin(); $("config").showModal(); };
-function askAdmin(message = "") {
-  if (!state.config) {
-    return $("config-body").replaceChildren(el("p", {}, "This changes settings in the NetBotz itself, so it needs its own password, which is not set yet."),
-      el("p", {}, "On the computer that runs the dashboard, run:"), el("pre", {}, "./install.sh --set-admin-password"));
-  }
-  const field = el("input", { type: "password", autocomplete: "off", ariaLabel: "Administrator password" }), say = el("p", { className: "say", role: "alert" }, message), go = el("button", { className: "primary" }, "Continue");
-  const form = el("form", {}, el("p", {}, "This changes settings in the NetBotz itself. Enter the administrator password."), el("div", { className: "row" }, field, go), say);
-  form.onsubmit = async (e) => {
-    e.preventDefault(); go.disabled = true; say.textContent = "Reading the settings…";
-    try { const data = await post("api/config/read", { password: field.value }); if (!$("config").open) return; admin = field.value; adminTimer = setTimeout(() => { forgetAdmin(); askAdmin("Ten minutes have passed. Please enter the password again."); }, 600000); showConfig(data); }
-    catch (x) { say.textContent = x.message; go.disabled = false; field.select(); }
-  };
-  $("config-body").replaceChildren(form); field.focus();
-}
-async function reloadConfig(name, message) {
-  try { const data = await post("api/config/read", { password: admin }); if (admin !== null) showConfig(data, name, message); }
-  catch (x) { if (admin !== null) $("config-body").prepend(el("p", { className: "say", role: "alert" }, `${message || ""} Could not reload: ${x.message}`)); }
+$("config-open").onclick = () => { if (!state) return; $("config-title").textContent = `Configure ${$("title").textContent}`; $("config-body").replaceChildren(el("p", {}, "Reading the settings…")); $("config").showModal(); loadConfig(); };
+async function loadConfig(name, message) {
+  try { const data = await post("api/config/read", {}); if ($("config").open) showConfig(data, name, message); }
+  catch (x) { $("config-body").replaceChildren(el("p", { className: "say", role: "alert" }, `${message ? message + " " : ""}Could not read the settings: ${x.message}`), el("button", { type: "button", onclick: () => loadConfig() }, "Try again")); }
 }
 const word = (v) => (v === true ? "On" : v === false ? "Off" : v || "(empty)");
 function showConfig(data, saved, message) {
-  const sections = Object.entries(data.sections).map(([name, s]) => configSection(name, s, name === saved ? message : ""));
+  const sections = Object.entries(data.sections).map(([name, s]) => configSection(name, s, name === saved ? message : "", data.known));
   const net = el("fieldset", {}, el("legend", {}, "Network"), ...data.network.map((n) => el("div", { className: "field" }, el("span", {}, n.label), el("span", {}, n.value || "–"))),
     el("p", { className: "sub" }, "Shown only. A wrong address here could cut the NetBotz off, so change it in Advanced View."));
   const titles = Object.fromEntries(Object.entries(data.sections).flatMap(([n, s]) => [[n, s.title], ...s.fields.map((f) => [`${n}.${f.key}`, f.label])]));
@@ -905,29 +936,30 @@ function showConfig(data, saved, message) {
   $("config-body").replaceChildren(...sections, ...(data.network.length ? [net] : []),
     el("details", {}, el("summary", {}, "Changes made from this dashboard"), log.length ? el("div", { className: "scroll" }, el("table", {}, el("tbody", {}, ...log))) : el("p", {}, "None yet.")));
 }
-function configSection(name, s, message) {
+function configSection(name, s, message, known = {}) {
   const box = el("fieldset", {}, el("legend", {}, s.title)), say = el("p", { className: "say", role: "status" }, message || "");
   if (s.problem) { box.append(el("p", {}, `Cannot be changed here: ${s.problem}.`)); return box; }
-  const inputs = Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? el("input", { type: "checkbox", checked: s.values[f.key] }) : el("input", { type: "text", value: s.values[f.key], maxLength: 200, autocomplete: "off", spellcheck: false })]));
-  const now = () => Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? inputs[f.key].checked : inputs[f.key].value.trim()]));
+  const inputs = Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? el("input", { type: "checkbox", checked: s.values[f.key] }) : el("input", { type: f.kind === "port" ? "number" : "text", placeholder: f.kind === "community" && !known[f.key] ? "Empty keeps the one it has" : "", value: f.kind === "community" ? known[f.key] || "" : s.values[f.key], maxLength: 200, autocomplete: "off", spellcheck: false })]));
+  const now = () => Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? inputs[f.key].checked : f.kind === "community" && inputs[f.key].value.trim() === (known[f.key] || "") ? "" : inputs[f.key].value.trim()]));
   const review = el("button", { type: "button" }, "Review changes");
   const form = el("div", {}, ...s.fields.map((f) => el("label", { className: "field" }, f.label, inputs[f.key])), el("div", { className: "row" }, review));
+  if (name === "snmp") form.prepend(el("p", { className: "known" }, known.read_community ? "The NetBotz never shows its communities. The read community here is the one this dashboard uses." : "The NetBotz never shows its communities. An empty box keeps the one it has."));
   box.append(form, say);
   review.onclick = () => {
     const values = now(), changed = s.fields.filter((f) => values[f.key] !== s.values[f.key]);
     if (!changed.length) { say.textContent = "Nothing was changed."; return; }
     say.textContent = "";
-    const off = state.appliance.clock_offset_ms, risky = name === "ntp" && values.enable && (off === null || Math.abs(off) > 60000);
+    const off = state.appliance.clock_offset_ms, jump = name === "ntp" && values.enable && (off === null || Math.abs(off) > 60000), risky = jump || s.restarts;
     const sure = el("input", { type: "checkbox" }), apply = el("button", { type: "button", className: "primary", disabled: risky }, "Save to the NetBotz"), back = el("button", { type: "button" }, "Back");
     sure.onchange = () => { apply.disabled = !sure.checked; };
-    const list = el("div", {}, el("p", {}, "These settings will change:"), el("table", {}, el("tbody", {}, ...changed.map((f) => el("tr", {}, el("td", {}, f.label), el("td", { className: "old" }, word(s.values[f.key])), el("td", {}, word(values[f.key])))))),
-      ...(risky ? [el("label", { className: "field" }, `The clock of the NetBotz ${off === null ? "could not be checked" : `is off by ${Math.round(Math.abs(off) / 60000)} minutes`}. Correcting it by a lot has once made its web server hang until the power was turned off and on. Continue anyway`, sure)] : []),
+    const list = el("div", {}, el("p", {}, "These settings will change:"), el("table", {}, el("tbody", {}, ...changed.map((f) => el("tr", {}, el("td", {}, f.label), el("td", { className: "old" }, f.kind === "community" ? known[f.key] || "(hidden)" : word(s.values[f.key])), el("td", {}, word(values[f.key])))))),
+      ...(s.restarts ? [el("label", { className: "field" }, "The NetBotz will restart itself. It is away for about five minutes, and this page shows no new readings meanwhile. Continue", sure)] : jump ? [el("label", { className: "field" }, `The clock of the NetBotz ${off === null ? "could not be checked" : `is off by ${Math.round(Math.abs(off) / 60000)} minutes`}. Correcting it by a lot has once made its web server hang until the power was turned off and on. Continue anyway`, sure)] : []),
       el("div", { className: "row" }, apply, back));
     form.replaceWith(list);
     back.onclick = () => { list.replaceWith(form); say.textContent = ""; };
     apply.onclick = async () => {
-      apply.disabled = back.disabled = true; say.textContent = "Saving and checking. This can take ten seconds…";
-      try { const r = await post("api/config/save", { password: admin, section: name, version: s.version, values }); await reloadConfig(name, OUTCOMES[r.outcome] || r.outcome); }
+      apply.disabled = back.disabled = true; say.textContent = name === "snmp" ? "Saving and checking. This can take half a minute…" : "Saving and checking. This can take ten seconds…";
+      try { const r = await post("api/config/save", { section: name, version: s.version, values }); await loadConfig(name, (OUTCOMES[r.outcome] || r.outcome) + (s.restarts && r.outcome !== "rejected" ? " It restarts itself in about a minute." : "")); }
       catch (x) {
         // Without an answer from the dashboard the change may have been made.
         if (!x.code) { say.textContent = "The dashboard did not answer, so we do not know whether it was saved. Close this, and open it again to check."; return; }
@@ -959,5 +991,5 @@ async function loop() {
   setTimeout(loop, 5000);
 }
 $("hours").addEventListener("change", () => state && render());
-let resized; addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(() => state && render(), 200); });
+let resized; addEventListener("resize", () => { clearTimeout(resized); resized = setTimeout(() => { if (!state) return; render(); if (editing) { setEditing(false); setEditing(true); } }, 200); });
 loop();

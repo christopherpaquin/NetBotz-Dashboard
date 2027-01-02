@@ -53,3 +53,9 @@
 **Decision:** A second password; time servers, DNS, and location only; network shown but not editable. The installer names missing packages and runs apt or dnf only after a yes.
 **Why:** SNMP and mail passwords read back blank, so writing those settings could erase them. A wrong network address cannot be undone from here.
 **Progress:** Each of the three was changed and restored on a real unit. Installed on AlmaLinux 9 with SELinux enforcing in a VM, without denials.
+
+## 2027-01-01 19:04
+**Task:** SNMP settings, themes, camera size, phones and tablets.
+**Decision:** No second password: the owner wants the dashboard login to be enough, and communities shown in plain text. ALLOW_CONFIG=false serves view-only installs. Phones have their own order, not their own layout.
+**Why:** The owner is the only user, and the merge form of a write keeps hidden passwords, which removed the reason to leave SNMP out.
+**Progress:** All four settings were changed on a real unit and survived a restart.

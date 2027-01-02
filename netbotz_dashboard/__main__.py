@@ -18,7 +18,6 @@ from .collector import Collector
 from .config import MAIN, Config, ConfigError, Device, load
 from .server import App, Server, Site, tls_context
 from .settings import PageSettings, Settings
-from .snmp import NetworkMonitor, Snmp
 from .store import Store
 
 
@@ -41,16 +40,11 @@ class Unit:
         settings: Settings | PageSettings = shared
         if device.id != MAIN:
             settings = PageSettings(shared, device.settings_file)
-        network = None
-        if device.snmp_community:
-            network = NetworkMonitor(
-                Snmp(device.host, device.snmp_port, device.snmp_community, device.snmp_version)
-            )
         alerter = Alerter(store, settings, now_ms(), bool(config.slack_webhook))
         collector = Collector(
             client, store, snapshots, poll_seconds=config.poll_seconds,
             sample_days=config.sample_days, snapshot_days=config.snapshot_days,
-            snapshot_max=config.snapshot_max, network=network, alerter=alerter,
+            snapshot_max=config.snapshot_max, alerter=alerter,
         )  # fmt: skip
         sender = None
         if config.slack_webhook:
@@ -77,10 +71,7 @@ class Unit:
             threading.Thread(
                 target=sender.run, args=(collector.stopping,), name=f"{unit}-alerts", daemon=True
             ).start()
-        if collector.network:
-            threading.Thread(
-                target=collector.run_network, name=f"{unit}-network", daemon=True
-            ).start()
+        threading.Thread(target=collector.run_network, name=f"{unit}-network", daemon=True).start()
 
 
 def main() -> int:

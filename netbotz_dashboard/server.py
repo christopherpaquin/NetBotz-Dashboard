@@ -13,6 +13,7 @@ import logging
 import re
 import sqlite3
 import ssl
+import sys
 import threading
 import time
 import urllib.parse
@@ -23,11 +24,12 @@ from pathlib import Path
 from typing import Any
 
 from .alerts import DeliveryError, Sender
-from .appliance_config import AdminDenied, AdminGate, ApplianceConfig, ConfigRefused, Stale
+from .appliance_config import ApplianceConfig, ConfigRefused, Stale
 from .client import ApplianceError, Client
 from .collector import Collector
 from .config import OVERVIEW, Config, Device
 from .settings import Conflict, PageSettings, Settings
+from .snmp import UPTIME, NetworkMonitor, Snmp, SnmpChoice, SnmpError
 from .store import Store
 
 log = logging.getLogger(__name__)
@@ -38,6 +40,14 @@ ASSETS = {
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
+# Phones fetch these without the login when the page is added to a home screen.
+# They hold nothing private.
+PUBLIC = {
+    "manifest.webmanifest": "application/manifest+json",
+    "icon-192.png": "image/png",
+    "icon-512.png": "image/png",
+}
+PUBLIC_RE = re.compile(r"(?:/d/[a-z0-9-]{1,32})?/([a-z0-9-]+\.(?:webmanifest|png))")
 SNAPSHOT_RE = re.compile(r"/snapshots/(\d+-[A-Za-z0-9_\-]+\.jpg)")
 CAMERA_RE = re.compile(r"/camera/([A-Za-z0-9_.\-]+(?:@[a-z0-9-]+)?)\.jpg")
 UNIT_RE = re.compile(r"/d/([a-z0-9-]{1,32})(/.*)?")
@@ -64,7 +74,13 @@ class App:
         self.device, self.client = device, client
         self.store, self.collector = store, collector
         self.settings, self.sender = settings, sender
-        self.appliance = ApplianceConfig(client, store)
+        self.snmp = SnmpChoice(store, device.snmp_community, device.snmp_port, self._snmp_works)
+        collector.settle_network = self._settle_snmp
+        self.appliance = ApplianceConfig(
+            client, store, self._snmp_works, self.snmp.expect, self._snmp_done
+        )
+        if self.snmp.community:
+            collector.use_network(self._network())
         self._test_lock = threading.Lock()
         self._tested = 0.0
         self.snapshot_dir = device.data_dir / "snapshots"
@@ -72,6 +88,29 @@ class App:
     @property
     def name(self) -> str:
         return self.device.name or self.collector.product.get("model") or "NetBotz"
+
+    def _snmp(self, community: str, port: int) -> Snmp:
+        return Snmp(self.device.host, port, community, self.device.snmp_version)
+
+    def _network(self) -> NetworkMonitor:
+        return NetworkMonitor(self._snmp(self.snmp.community, self.snmp.port))
+
+    def _snmp_works(self, community: str, port: int) -> bool:
+        try:
+            return UPTIME in self._snmp(community, port).get(UPTIME)
+        except SnmpError:
+            return False
+
+    def _snmp_done(self, maybe_applied: bool) -> None:
+        if not maybe_applied:
+            return self.snmp.forget()
+        self.collector.expect_restart()
+        self._settle_snmp()
+
+    def _settle_snmp(self) -> None:
+        """Also called now and then while SNMP does not answer."""
+        if self.snmp.settle():
+            self.collector.use_network(self._network())
 
     def locate(self, reference: str) -> tuple[App, str]:
         """The unit that a sensor or camera id belongs to, and its id there."""
@@ -155,7 +194,7 @@ class Overview:
             look = one["settings"]["camera"]
             for c in one["cameras"]:
                 label = f"{app.name}: {c['label']}"
-                turn = {"rotate": look["rotate"], "flip": look["flip"]}
+                turn = {k: look[k] for k in ("rotate", "flip", "size")}
                 cameras.append({**c, **turn, "id": f"{c['id']}@{unit}", "label": label})
             for s in one["sensors"]:
                 sensors.append(
@@ -200,7 +239,6 @@ class Site:
 
     def __init__(self, config: Config, apps: list[App], overview: PageSettings) -> None:
         self.config = config
-        self.gate = AdminGate(config.admin_password)
         self.apps = {a.device.id: a for a in apps}
         self.overview = Overview(self.apps, overview) if len(apps) > 1 else None
         # Lets open pages notice an update and reload themselves.
@@ -228,7 +266,12 @@ class Site:
 
     def status(self, page: App | Overview) -> dict[str, Any]:
         units = [a.summary() for a in self.apps.values()] if self.overview else []
-        return {**page.status(), "build": self.build, "units": units, "config": self.gate.enabled}
+        return {
+            **page.status(),
+            "build": self.build,
+            "units": units,
+            "config": self.config.allow_config,
+        }
 
     def health(self) -> dict[str, Any]:
         answering = sum(a.collector.status()["ok"] for a in self.apps.values())
@@ -254,7 +297,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; "
-            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+            "connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'none'",
         )
         for name, value in extra.items():
             self.send_header(name.replace("_", "-"), value)
@@ -356,22 +400,18 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": str(exc)}, 502)
         self._json({"ok": True})
 
-    def _admin(self, body: dict[str, Any]) -> bool:
-        try:
-            self.site.gate.check(body.get("password"))
-        except AdminDenied as exc:
-            log.warning("configuration refused for %s: %s", self.address_string(), exc)
-            time.sleep(1)
-            self._json({"error": str(exc)}, exc.status)
-            return False
-        return True
+    def _config_allowed(self) -> bool:
+        if not self.site.config.allow_config:
+            self._json({"error": "changing the NetBotz is turned off in .env"}, 403)
+        return self.site.config.allow_config
 
     def _read_config(self, app: App, body: dict[str, Any]) -> None:
-        if self._admin(body):
-            self._json(app.appliance.read())
+        if self._config_allowed():
+            known = {"read_community": app.snmp.community}
+            self._json({**app.appliance.read(), "known": known})
 
     def _save_config(self, app: App, body: dict[str, Any]) -> None:
-        if not self._admin(body):
+        if not self._config_allowed():
             return
         try:
             result = app.appliance.save(
@@ -437,6 +477,8 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/healthz":
             health = self.site.health()
             return self._json(health, 200 if health["ok"] else 503)
+        if (match := PUBLIC_RE.fullmatch(url.path)) and match[1] in PUBLIC:
+            return self._send(200, (STATIC / match[1]).read_bytes(), PUBLIC[match[1]])
         if not self._login():
             return None
         query = dict(urllib.parse.parse_qsl(url.query))
@@ -498,6 +540,12 @@ class Server(ThreadingHTTPServer):
         self._context = context
         handler = type("BoundHandler", (Handler,), {"site": site})
         super().__init__((site.config.bind, site.config.listen_port), handler)
+
+    def handle_error(self, request: Any, client_address: Any) -> None:
+        # Browsers often close connections early; that is not worth a traceback.
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError, ssl.SSLError)):
+            return log.debug("%s closed the connection", client_address[0])
+        log.exception("request from %s failed", client_address[0])
 
     def finish_request(self, request: Any, client_address: Any) -> None:
         # Runs in the per-connection thread, so a slow handshake blocks nobody.

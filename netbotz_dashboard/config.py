@@ -42,7 +42,7 @@ class Config:
     listen_port: int
     dash_user: str
     dash_password: str
-    admin_password: str
+    allow_config: bool
     cert_file: Path
     key_file: Path
     data_dir: Path
@@ -136,9 +136,6 @@ def load(path: Path) -> Config:
     webhook = read.env.get("SLACK_WEBHOOK_URL", "")
     if webhook and not re.fullmatch(r"https://[A-Za-z0-9.\-]+(:[0-9]+)?/\S+", webhook):
         raise ConfigError("SLACK_WEBHOOK_URL must be an https address")
-    admin = read.env.get("ADMIN_PASSWORD", "")
-    if admin and (len(admin) < 8 or admin == read.env.get("DASHBOARD_PASSWORD")):
-        raise ConfigError("ADMIN_PASSWORD needs 8 characters and must not be DASHBOARD_PASSWORD")
     data_dir = Path(read.need("DATA_DIR")).expanduser()
     settings_file = path.with_name("dashboard.conf")
     devices = [load_device(path, MAIN, data_dir, settings_file)]
@@ -157,7 +154,7 @@ def load(path: Path) -> Config:
         listen_port=read.number("DASHBOARD_PORT", 8450, 1024, 65535),
         dash_user=read.need("DASHBOARD_USER"),
         dash_password=read.need("DASHBOARD_PASSWORD"),
-        admin_password=admin,
+        allow_config=read.flag("ALLOW_CONFIG", True),
         cert_file=Path(read.need("DASHBOARD_CERT")).expanduser(),
         key_file=Path(read.need("DASHBOARD_KEY")).expanduser(),
         slack_webhook=webhook,

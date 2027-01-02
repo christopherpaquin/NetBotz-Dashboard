@@ -1,5 +1,6 @@
 """Changing settings, against a fake appliance that stores them."""
 
+import dataclasses
 import json
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -12,13 +13,12 @@ from test_units import two  # noqa: F401 (a fixture)
 
 from netbotz_dashboard.appliance_config import (
     SECTIONS,
-    AdminDenied,
-    AdminGate,
     ApplianceConfig,
     ConfigRefused,
     Stale,
 )
 from netbotz_dashboard.client import ApplianceError, AuthError, Client
+from netbotz_dashboard.snmp import SnmpChoice
 from netbotz_dashboard.store import Store
 
 
@@ -45,6 +45,12 @@ class Unit:
             dns1="192.0.2.5", dns2="", dns3="", domain=".lab", ipv6dns1="2001:db8::1", ipv6domain=""
         )
         self.location = struct(LOCATION="Here", ADDRESS1="Secret Street", UNKNOWN="x")
+        self.snmp = struct(
+            enabled=True, read_community="<password-val/>", read_write_community="<password-val/>",
+            port="<u32-val>161</u32-val>",
+            snmpv3ids="<varid-list-val><varid-val>nbUser_x</varid-val></varid-list-val>",
+        )  # fmt: skip
+        self.secrets = {"read_community": "oldread", "read_write_community": "oldwrite"}
         self.mode, self.writes, self.reads = "ok", [], 0
         unit = self
 
@@ -62,7 +68,9 @@ class Unit:
                 unit.reads += 1
                 query = urllib.parse.unquote(self.path)
                 body = ""
-                for name, text in (("nbNTP", unit.ntp), ("nbDNS", unit.dns)):
+                for name, text in (
+                    ("nbNTP", unit.ntp), ("nbDNS", unit.dns), ("nbSNMPAgent", unit.snmp),
+                ):  # fmt: skip
                     if f'varid="{name}"' in query:
                         body = f'<variable varid="{name}">{text}</variable>'
                 if "nbBaseEnclosure" in query:
@@ -84,14 +92,19 @@ class Unit:
                     return self.answer(b"", 401)
                 target = change.find(".//*[@varid]")
                 varid, new = target.get("varid"), change.find(".//struct-val")
-                text = ET.tostring(new, encoding="unicode")
                 if unit.mode in ("ok", "drop", "garbage"):
-                    name = {"nbNTP": "ntp", "nbDNS": "dns"}.get(varid, "location")
-                    setattr(unit, name, text)
+                    name = {"nbNTP": "ntp", "nbDNS": "dns", "nbSNMPAgent": "snmp"}.get(varid)
+                    if name is None:
+                        unit.location = ET.tostring(new, encoding="unicode")
+                    else:
+                        assert change.find("variable-update").get("mergestruct") == "yes"
+                        unit.merge(name, new)
                 if unit.mode == "drop":
                     self.connection.close()
                     return None
-                failed = ' result="general-error"' if unit.mode == "refuse" else ""
+                # The format allows both a missing result and an explicit success.
+                failed = ' result="success"' if varid == "nbDNS" else ""
+                failed = ' result="general-error"' if unit.mode == "refuse" else failed
                 result = (
                     f'<variable-write-results><variable-write-result varid="{varid}"{failed}/>'
                     '<variable-write-result op="transaction"/></variable-write-results>'
@@ -101,6 +114,17 @@ class Unit:
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         Thread(target=self.server.serve_forever, daemon=True).start()
 
+    def merge(self, name, new):
+        """Keep what is not mentioned, and hide passwords, like the real one."""
+        kept = ET.fromstring(getattr(self, name))
+        for element in new:
+            old = kept.find(f"struct-element[@fieldid='{element.get('fieldid')}']")
+            if element[0].tag == "password-val":
+                self.secrets[element.get("fieldid")] = element[0].text or ""
+                continue
+            old[:] = list(element)
+        setattr(self, name, ET.tostring(kept, encoding="unicode"))
+
 
 @pytest.fixture
 def unit(tmp_path):
@@ -108,7 +132,22 @@ def unit(tmp_path):
     fake.store = Store(tmp_path / "h.db")
     port = fake.server.server_address[1]
     client = Client("127.0.0.1", port, "u", "p", tls=False, timeout=5)
-    fake.config = ApplianceConfig(client, fake.store, sleep=lambda s: None)
+    # What the dashboard was told, and how many writes there were at that time
+    fake.changed, fake.done, fake.probes = [], [], []
+
+    def probe(community, port):
+        fake.probes.append((community, port))
+        on = 'fieldid="enabled"><bool-val val="true"' in fake.snmp
+        return on and community in fake.secrets.values()
+
+    fake.config = ApplianceConfig(
+        client,
+        fake.store,
+        probe,
+        lambda *a: fake.changed.append((*a, len(fake.writes))),
+        fake.done.append,
+        sleep=lambda s: None,
+    )
     yield fake
     fake.server.shutdown()
     fake.server.server_close()
@@ -127,28 +166,70 @@ def fields(struct_element):
     return {e.get("fieldid"): e[0].text or "" for e in struct_element.iter("struct-element")}
 
 
-def test_a_change_is_confirmed_and_everything_else_is_sent_back_unchanged(unit):
+def test_only_the_changed_field_is_sent_and_the_rest_survives(unit):
     assert change(unit, "ntp", ntp1="time.example.org") == {"outcome": "confirmed"}
     (sent,) = unit.writes
-    assert fields(sent) == {
-        "ntp1": "time.example.org", "enable": "", "ntp3": "", "ntp2": "", "extra": "keep <me>",
-    }  # fmt: skip
-    assert sent.find(".//bool-val").get("val") == "true"
-    variable = sent.find("variable-add/variable")
+    assert fields(sent) == {"ntp1": "time.example.org"}
+    variable = sent.find("variable-update/variable")
     assert variable.attrib == {
         "varid": "nbNTP", "class": "nbNTPSettings", "classpath": "/nbNTPSettings",
         "persistent": "yes",
     }  # fmt: skip
+    assert fields(ET.fromstring(unit.ntp))["extra"] == "keep <me>"
     log = unit.store.config_changes()[0]
     assert (log["before"]["ntp1"], log["wanted"]["ntp1"]) == ("192.0.2.1", "time.example.org")
 
 
-def test_hidden_dns_fields_survive_and_servers_can_be_cleared(unit):
+def test_servers_can_be_cleared(unit):
     change(unit, "dns", dns2="2001:DB8::7")
     change(unit, "dns", dns2="", domain="")
-    sent = fields(unit.writes[-1])
-    assert fields(unit.writes[0])["dns2"] == "2001:db8::7"
-    assert sent["ipv6dns1"] == "2001:db8::1" and sent["dns2"] == "" and sent["domain"] == ""
+    assert fields(unit.writes[0]) == {"dns2": "2001:db8::7"}
+    assert fields(unit.writes[1]) == {"dns2": "", "domain": ""}
+    assert fields(ET.fromstring(unit.dns))["ipv6dns1"] == "2001:db8::1"
+
+
+def test_snmp_communities_are_kept_unless_given(unit):
+    shown = unit.config.read()["sections"]["snmp"]
+    assert shown["restarts"] and shown["values"]["read_community"] == ""
+    assert change(unit, "snmp", port="1161") == {"outcome": "confirmed"}
+    assert fields(unit.writes[0]) == {"port": "1161"} and unit.probes == []
+    assert unit.secrets == {"read_community": "oldread", "read_write_community": "oldwrite"}
+    assert unit.changed == [(None, 1161, 0)] and unit.done == [True]
+
+
+def test_a_new_community_is_tried_out(unit):
+    assert change(unit, "snmp", read_community="new!read")["outcome"] == "confirmed"
+    assert fields(unit.writes[0]) == {"read_community": "new!read"}
+    assert unit.probes == [("new!read", 161)]
+    assert unit.changed == [("new!read", 161, 0)]  # noted before anything was sent
+    unit.mode = "ignore"
+    assert change(unit, "snmp", read_community="lost")["outcome"] == "not confirmed"
+    assert unit.changed[-1] == ("lost", 161, 1) and unit.done == [True, True]
+
+
+def test_a_new_write_community_does_not_change_what_the_dashboard_uses(unit):
+    assert change(unit, "snmp", read_write_community="w")["outcome"] == "confirmed"
+    assert unit.changed == [(None, 161, 0)]
+
+
+def test_snmp_off_and_a_new_community_together_are_refused(unit):
+    with pytest.raises(ConfigRefused, match="while SNMP is on"):
+        change(unit, "snmp", enabled=False, read_community="x")
+    assert change(unit, "snmp", enabled=False)["outcome"] == "confirmed"
+    assert change(unit, "snmp", enabled=True)["outcome"] == "confirmed"
+
+
+def test_lost_answer_to_an_snmp_change_is_passed_on(unit):
+    unit.mode = "drop"
+    assert change(unit, "snmp", read_community="new")["outcome"] == "unknown"
+    assert unit.changed == [("new", 161, 0)] and unit.done == [True]
+    assert len(unit.writes) == 1
+
+
+def test_refused_snmp_change_leaves_the_dashboard_alone(unit):
+    unit.mode = "refuse"
+    assert change(unit, "snmp", port="162")["outcome"] == "rejected"
+    assert unit.done == [False]
 
 
 def test_location_can_be_added_cleared_and_keeps_unknown_fields(unit):
@@ -163,6 +244,8 @@ def test_location_can_be_added_cleared_and_keeps_unknown_fields(unit):
     [("ntp", {"ntp1": "bad host"}), ("ntp", {"ntp1": "999.1.1.1"}), ("ntp", {"enable": "true"}),
      ("ntp", {"ntp1": ""}), ("ntp", {"ntp1": "<x/>"}), ("dns", {"dns1": "dns.example.org"}),
      ("dns", {"dns1": 5}), ("dns", {"domain": "a b"}), ("location", {"NOTES": "a\nb"}),
+     ("snmp", {"port": "0"}), ("snmp", {"port": "65536"}), ("snmp", {"port": ""}),
+     ("snmp", {"read_community": "two words"}), ("snmp", {"read_community": "é"}), ("snmp", {}),
      ("location", {"NOTES": "x" * 201}), ("location", {"NEW": "x"}), ("ntp", {})],
 )  # fmt: skip
 def test_bad_or_empty_changes_are_never_sent(unit, name, new):
@@ -195,11 +278,9 @@ def test_a_page_that_is_out_of_date_is_refused_even_for_hidden_fields(unit):
     assert unit.writes == []
 
 
-@pytest.mark.parametrize(
-    "extra", ["<password-val></password-val>", "<struct-val/>", "<u32-val>1</u32-val>"]
-)
-def test_settings_of_an_unknown_kind_are_refused(unit, extra):
-    unit.ntp = struct(ntp1="", ntp2="", ntp3="", enable=True, secret=extra)
+@pytest.mark.parametrize("odd", ["<password-val/>", "<struct-val/>", "<u32-val>1</u32-val>"])
+def test_a_field_of_an_unknown_kind_is_refused(unit, odd):
+    unit.ntp = struct(ntp1=odd, ntp2="", ntp3="", enable=True)
     sections = unit.config.read()["sections"]
     assert "problem" in sections["ntp"] and "values" in sections["dns"]
     with pytest.raises(ConfigRefused):
@@ -280,50 +361,88 @@ def test_unreachable_appliance(unit):
         unit.config.read()
 
 
-def test_gate():
-    now = [0.0]
-    gate = AdminGate("correct horse", clock=lambda: now[0])
-    gate.check("correct horse")
-    for wrong in ("", None, 5, "correct horsE", "\ud800"):
-        with pytest.raises(AdminDenied, match="Wrong"):
-            gate.check(wrong)
-    with pytest.raises(AdminDenied, match="Too many") as caught:
-        gate.check("correct horse")
-    assert caught.value.status == 429
-    now[0] = 301
-    gate.check("correct horse")
-    with pytest.raises(AdminDenied, match="turned off"):
-        AdminGate("").check("")
-
-
 def test_over_https(two):  # noqa: F811
     call, fakes, units, _ = two
-    good = "correct horse"
-
-    def form(given, **more):
-        return {**more, "password": given}
-
     read, save = "/d/attic/api/config/read", "/d/attic/api/config/save"
-    site_gate = AdminGate(good)
-    assert call(read, form("x"), "POST")[0] == 403  # off unless set
-    call.site.gate = site_gate
     assert call("/d/attic/api/status")[1]["config"] is True
-    assert call(read, form(good), "POST", login=None)[0] == 401
-    assert call(read, form("pw"), "POST")[0] == 403
-    assert call(save, {"section": "ntp", "values": {}}, "POST")[0] == 403
-    assert call("/api/config/read", form(good), "POST")[0] == 404
-    assert call(read)[0] == 404  # never a GET, which could end up in logs
-    code, data = call(read, form(good), "POST")
-    assert code == 200 and "problem" in data["sections"]["ntp"]
-    bad = form(good, section="ntp", version="", values={"a": 1})
-    assert call(save, bad, "POST")[0] == 400
+    assert call(read, {}, "POST", login=None)[0] == 401
+    assert call(save, {}, "POST", login=None)[0] == 401
+    assert call("/api/config/read", {}, "POST")[0] == 404  # the overview is no unit
+    assert call(read)[0] == 404
     units[1].app.store.end_config_change(
         units[1].app.store.begin_config_change(NOW, "location", '{"CITY": "Springfield"}', "{}"),
         "confirmed", None,
     )  # fmt: skip
-    assert "Springfield" in json.dumps(call(read, form(good), "POST")[1])
+    code, data = call(read, {}, "POST")
+    assert code == 200 and "problem" in data["sections"]["ntp"]
+    assert "Springfield" in json.dumps(data) and "read_community" in data["known"]
     assert "Springfield" not in json.dumps(call("/d/attic/api/status")[1])
-    for _ in range(3):
-        call(read, form("wrong"), "POST")
-    assert call(read, form(good), "POST")[0] == 429
+    bad = {"section": "ntp", "version": "", "values": {"a": 1}}
+    assert call(save, bad, "POST")[0] == 400
+    call.site.config = dataclasses.replace(call.site.config, allow_config=False)
+    assert call("/d/attic/api/status")[1]["config"] is False
+    assert call(read, {}, "POST")[0] == 403 and call(save, bad, "POST")[0] == 403
     assert not any("xmlWrite" in r for f in fakes for r in f.requests)
+
+
+def test_dashboard_uses_new_snmp_settings_once_they_work(two, monkeypatch):  # noqa: F811
+    _, _, units, _ = two
+    main, attic = units[0].app, units[1].app
+    working = {("first", 161)}
+
+    def changed(community, port):
+        attic.snmp.expect(community, port)
+        attic._snmp_done(True)
+
+    monkeypatch.setattr(attic.snmp, "_probe", lambda c, p: (c, p) in working)
+    assert attic.collector.network is None
+    changed("first", 161)  # starts reading although .env had none
+    reader = attic.collector.network
+    assert reader is not None and main.collector.network is None
+    changed(None, 161)
+    assert attic.collector.network is reader  # nothing new, so no interruption
+
+    changed("second", 1161)  # the unit restarts, or never did it
+    assert (attic.snmp.community, attic.snmp.port) == ("first", 161)
+    assert attic.collector.network is reader
+    after_restart = SnmpChoice(attic.store, "", 161, lambda c, p: False)
+    assert after_restart.pending == ("second", 1161)
+
+    reader.status = {"ok": False, "error": "no answer"}
+    attic.collector._settle_network(10**9)
+    assert attic.snmp.port == 161
+    working.add(("second", 1161))
+    attic.collector._settle_network(10**9 + 1000)  # not yet due again
+    assert attic.snmp.port == 161
+    attic.collector._settle_network(10**9 + 31_000)
+    assert (attic.snmp.community, attic.snmp.port) == ("second", 1161)
+    assert attic.collector.network is not reader and attic.snmp.pending is None
+    again = SnmpChoice(attic.store, "", 161, lambda c, p: False)
+    assert (again.community, again.port) == ("second", 1161)
+    edited = SnmpChoice(attic.store, "from env", 161, lambda c, p: False)
+    assert (edited.community, edited.port, edited.pending) == ("from env", 161, None)
+
+
+def test_pending_snmp_settings_are_not_lost(two, monkeypatch):  # noqa: F811
+    store = two[2][1].app.store
+    working = {("old", 161)}
+
+    def start():
+        return SnmpChoice(store, "old", 161, lambda c, p: (c, p) in working)
+
+    choice = start()
+    choice.expect("new", 161)  # the dashboard stops here, right after sending
+    choice = start()
+    assert choice.pending == ("new", 161) and not choice.settle()
+    choice.expect(None, 161)  # only the write community, or on and off
+    assert choice.pending == ("new", 161)
+    choice.expect(None, 1161)
+    assert choice.pending == ("new", 1161)
+    choice.expect("other", 99)
+    choice.forget()  # the unit refused that one
+    assert choice.pending == ("new", 1161)
+    working.add(("new", 1161))
+    choice = start()
+    assert choice.settle() and (choice.community, choice.port) == ("new", 1161)
+    choice.expect("old", 161)
+    assert choice.settle() and start().community == "old"

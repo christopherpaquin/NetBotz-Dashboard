@@ -28,6 +28,7 @@ the old Java program.
 - [Change settings](#-change-settings)
 - [Change the web password](#-change-the-web-password)
 - [Configure the NetBotz itself](#-configure-the-netbotz-itself)
+- [Phones and tablets](#-phones-and-tablets)
 - [Alerts](#-alerts)
 - [More than one NetBotz](#-more-than-one-netbotz)
 - [Update, restart, and back up](#-update-restart-and-back-up)
@@ -49,10 +50,12 @@ the old Java program.
 | Motion timeline with pictures | ✅ |
 | Warning levels and Slack messages | ✅ |
 | Several NetBotz units, with a page for each and an overview | ✅ |
-| Layout you arrange by dragging, and ten color themes | ✅ |
+| Layout you arrange by dragging | ✅ |
+| 19 color themes, some in the style of Grafana, Ubuntu, Nord, and Dracula | ✅ |
+| Made for phones and tablets too | ✅ |
 | Network speed and traffic, using SNMP | ✅ Optional |
 | Play a test sound on the NetBotz's speaker | ✅ |
-| Change time servers, DNS, and location in the NetBotz itself | ✅ With a second password |
+| Change time servers, DNS, SNMP, and location in the NetBotz itself | ✅ |
 
 This project is not affiliated with APC or Schneider Electric.
 
@@ -169,22 +172,38 @@ NetBotz**, put the new one in `.env` as `NETBOTZ_PASSWORD` and run
 ## ⚙️ Configure the NetBotz itself
 
 The **Configure** button with the gear, at the top right, changes settings inside
-the NetBotz, which used to need the old Java program. It has its own password,
-so that people who may look at the dashboard cannot change the device:
-
-```bash
-./install.sh --set-admin-password
-```
+the NetBotz, which used to need the old Java program.
 
 | Setting | Here |
 | --- | --- |
 | Time servers, DNS, location, and contact | ✅ Can be changed |
+| SNMP: on or off, communities, and port | ✅ Can be changed. ⚠️ The NetBotz then restarts itself |
 | Network address | 👁️ Shown only. A mistake could cut the NetBotz off |
-| SNMP, e-mail, and users | ❌ Use Advanced View. The NetBotz hides their passwords, so changing them here could erase those |
+| E-mail, users, and everything else | ❌ Use Advanced View |
 
-Before saving, you see the old and new values. Afterwards the dashboard reads the
-setting back and tells you whether the NetBotz really has it. It also keeps a list
-of all changes made here.
+Before saving, you see the old and new values. Afterwards the dashboard checks
+that the NetBotz really has them, and it keeps a list of all changes made here.
+We restarted a real unit to check that these changes last.
+
+- After an SNMP change the NetBotz is away for about five minutes. That is how the
+  device works, and it does the same with Advanced View.
+- The NetBotz never shows its SNMP communities. An empty box keeps the one it has.
+- If you change the read community or port here, the dashboard uses the new one at
+  once. Put it in `.env` too, so that it is right if you ever reinstall.
+- Everyone who can log in to the dashboard can change these. To turn that off, set
+  `ALLOW_CONFIG=false` in `.env` and run `./install.sh`.
+
+---
+
+## 📱 Phones and tablets
+
+Open the same address. Tablets show your layout, and you can drag widgets by their
+title. Phones show one column: **Edit** there has buttons to change the order or
+hide widgets on phones, and never changes the layout on larger screens.
+
+To open it like an app, use **Add to Home Screen** in the browser's menu. Your
+computer and phone must be on the same network, and the first time the browser
+warns about the certificate.
 
 ---
 
@@ -275,7 +294,6 @@ Run `./healthcheck.sh` first. Then look at the message on the page or in the log
 | Appliance certificate changed | If you changed it, run `./install.sh --trust-new-certificate` |
 | Your user has no systemd session | Log in directly or with `ssh`, not with `su` or `sudo` |
 | The page does not open from another computer | Open the port in the firewall: run `./install.sh` again to see the command |
-| Too many wrong passwords | Wait five minutes |
 | No SNMP answer | Check `SNMP_COMMUNITY` and `SNMP_VERSION` in `.env` |
 | Slack answered HTTP 404 | The webhook was deleted. Create a new one |
 
@@ -294,20 +312,22 @@ It may work if this address asks for a login and then shows XML:
 https://YOUR-NETBOTZ/xmlQuery.priv?QUERY=<variable-query/>
 ```
 
-**Please open an issue and tell us**, with the model and firmware. Do not post
-passwords, pictures, or whole XML answers, because they can show private details.
+**Please open an issue and tell us**, with the model and firmware. The output of
+`./scripts/survey_appliance.py` helps a lot. It lists names only and is safe to
+post. Do not post passwords, pictures, or whole XML answers.
 
 ---
 
 ## 🔒 Security
 
 - 🏠 Keep it on your home or office network. It shows a camera.
-- 👥 There is one login, and everyone who has it can change the page.
+- 👥 There is one login. Everyone who has it can change the page, and settings in
+  the NetBotz unless you set `ALLOW_CONFIG=false`.
 - 🔑 Change the NetBotz's factory password.
 - 🤐 Passwords and the Slack webhook are only in `.env` and `devices/`, which git
   ignores. Slack messages hold names and values, never pictures or addresses.
-- ⚙️ Changing the NetBotz needs the second password, which is off until you set it.
-  Five wrong tries lock it for five minutes. Every change is recorded.
+- ⚙️ Every change to the NetBotz is recorded, including SNMP communities, and
+  everyone who can log in can see that list.
 - 🔊 Everyone can play the test sound, unless you set `SPEAKER_TEST=false`.
 - 📡 SNMP v1 and v2c are not encrypted. Use a read-only community that is not
   also a password.
@@ -339,6 +359,8 @@ Every 5 seconds it asks each NetBotz what changed, and stores it.
 
 - 🔎 [How to query a NetBotz](docs/appliance-api.md): the undocumented web
   interface, with examples for your own scripts.
+- 📖 [XML reference](docs/xml-reference.md): every call, with what we tried, and
+  [everything a 450 holds](docs/appliance-classes-nbrk0450.md).
 - 🏗️ [Design](docs/requirements.md): the choices behind this program.
 - 📓 [Worklog](WORKLOG.md): why things changed.
 

@@ -1,15 +1,15 @@
 """Changing settings in the NetBotz itself.
 
-Only the fields listed here can change. A setting is always replaced as a whole
-by the appliance, so every other field is sent back exactly as it was read, and
-a section with a field of an unexpected kind is refused rather than guessed at.
+Only the fields listed here can change. Most settings are updated by sending the
+changed fields alone, and the appliance keeps the rest, including passwords that
+it never shows. A detail such as the location is replaced as a whole, so there
+every other field is sent back exactly as it was read.
 """
 
 from __future__ import annotations
 
 import copy
 import hashlib
-import hmac
 import ipaddress
 import json
 import logging
@@ -26,6 +26,7 @@ from .store import Store
 
 log = logging.getLogger(__name__)
 CONFIRM_SECONDS = 10
+PROBE_SECONDS = 25
 HOST_RE = re.compile(
     r"(?=.{1,253}$)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
     r"(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
@@ -41,11 +42,18 @@ class Stale(ConfigRefused):
     """The appliance's settings are not what the page showed."""
 
 
+# How the appliance stores each kind of field
+TAGS = {
+    "bool": "bool-val", "host": "string-val", "address": "string-val", "domain": "string-val",
+    "text": "string-val", "port": "u32-val", "community": "password-val",
+}  # fmt: skip
+
+
 @dataclass(frozen=True)
 class Field:
     key: str
     label: str
-    kind: str  # bool, host, address, domain, or text
+    kind: str  # a key of TAGS
 
 
 @dataclass(frozen=True)
@@ -55,6 +63,7 @@ class Section:
     fields: tuple[Field, ...]
     class_name: str = ""
     slot: str = ""  # a detail of varid instead of a setting of its own
+    restarts: bool = False  # the unit restarts itself after a change
 
 
 # The location keys are the ones seen on a real unit.
@@ -80,6 +89,18 @@ SECTIONS = {
             Field("domain", "Domain", "domain"),
         ),
         class_name="nbDNSSettings",
+    ),
+    "snmp": Section(
+        "SNMP",
+        "nbSNMPAgent",
+        (
+            Field("enabled", "Answer SNMP requests", "bool"),
+            Field("read_community", "Read community", "community"),
+            Field("read_write_community", "Read/write community", "community"),
+            Field("port", "Port", "port"),
+        ),
+        class_name="nbSNMPSettings",
+        restarts=True,
     ),
     "location": Section(
         "Location and contact",
@@ -115,6 +136,12 @@ def check(field: Field, value: Any) -> str | bool:
     if not isinstance(value, str):
         raise ConfigRefused(f"{field.label}: must be text")
     text = value.strip()
+    if field.kind == "port":
+        if not re.fullmatch(r"[0-9]{1,5}", text) or not 1 <= int(text) <= 65535:
+            raise ConfigRefused(f"{field.label}: must be a number from 1 to 65535")
+        return str(int(text))
+    if field.kind == "community" and not re.fullmatch(r"[!-~]{0,64}", text):
+        raise ConfigRefused(f"{field.label}: use at most 64 letters, digits, and symbols")
     if not text:
         return ""
     if len(text) > 200 or not text.isprintable():
@@ -146,63 +173,69 @@ def _struct(section: Section, client: Client) -> ET.Element:
             struct = ET.Element("struct-val")
     if struct is None or struct.get("isnull") == "yes":
         raise ConfigRefused("this NetBotz does not have this setting")
-    seen = set()
-    for element in struct:
-        plain = len(element) == 1 and element[0].tag in ("string-val", "bool-val")
-        if element.tag != "struct-element" or not plain or len(element[0]):
-            raise ConfigRefused("this NetBotz stores this setting in a way we do not know")
-        seen.add(element.get("fieldid"))
-    if len(seen) != len(struct) or (
-        not section.slot and not {f.key for f in section.fields} <= seen
-    ):
+    found = {e.get("fieldid"): e for e in struct}
+    odd = len(found) != len(struct) or any(e.tag != "struct-element" or len(e) != 1 for e in struct)
+    for field in section.fields:
+        element = found.get(field.key)
+        # Location fields that were never filled in do not exist yet.
+        odd = odd or (element is None and not section.slot)
+        odd = odd or (element is not None and element[0].tag != TAGS[field.kind])
+    if section.slot:  # replaced as a whole, so everything in it must be understood
+        odd = odd or any(e[0].tag not in ("string-val", "bool-val") for e in struct if len(e))
+    if odd:
         raise ConfigRefused("this NetBotz stores this setting in a way we do not know")
     return struct
 
 
 def _values(section: Section, struct: ET.Element) -> dict[str, str | bool]:
+    """The values to show. Secrets are always empty: the appliance hides them."""
     found = {e.get("fieldid"): e[0] for e in struct}
     values: dict[str, str | bool] = {}
     for field in section.fields:
         element = found.get(field.key)
         if field.kind == "bool":
-            if element is None or element.tag != "bool-val":
-                raise ConfigRefused("this NetBotz stores this setting in a way we do not know")
-            values[field.key] = element.get("val") == "true"
+            values[field.key] = element is not None and element.get("val") == "true"
+        elif field.kind == "community" or element is None:
+            values[field.key] = ""
         else:
-            if element is not None and element.tag != "string-val":
-                raise ConfigRefused("this NetBotz stores this setting in a way we do not know")
-            values[field.key] = (element.text or "").strip() if element is not None else ""
+            values[field.key] = (element.text or "").strip()
     return values
 
 
 def _version(struct: ET.Element) -> str:
     """Identifies everything in the setting, including fields we do not show."""
-    parts = sorted(
-        (e.get("fieldid") or "", e[0].tag, e[0].get("val") or "", e[0].text or "") for e in struct
-    )
+    parts = sorted(" ".join(ET.tostring(e, encoding="unicode").split()) for e in struct)
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
 
 
-def _request(section: Section, struct: ET.Element, values: dict[str, str | bool]) -> str:
+def _changes(
+    section: Section, before: dict[str, str | bool], wanted: dict[str, str | bool]
+) -> dict[str, str | bool]:
+    """The fields to change. An empty secret means to keep the one it has."""
+    return {
+        f.key: wanted[f.key]
+        for f in section.fields
+        if wanted[f.key] != before[f.key]
+    }  # fmt: skip
+
+
+def _request(section: Section, struct: ET.Element, changes: dict[str, str | bool]) -> str:
     new = ET.Element("struct-val")
-    known = {f.key: f for f in section.fields}
-    present = set()
-    for element in struct:
-        key = element.get("fieldid") or ""
-        present.add(key)
-        if key not in known:
-            new.append(copy.deepcopy(element))
-        elif not section.slot or values[key] != "":
-            _add(new, known[key], values[key])
-    for key, field in known.items():
-        if key not in present and values[key] != "":
-            _add(new, field, values[key])
     root = ET.Element("variable-write")
+    known = {f.key: f for f in section.fields}
     if section.slot:
+        for element in struct:
+            if element.get("fieldid") not in changes:
+                new.append(copy.deepcopy(element))
+        for key, value in changes.items():
+            if value != "":  # an empty one is left out, which clears it
+                _add(new, known[key], value)
         add = ET.SubElement(root, "meta-add", updateifexists="yes", varid=section.varid)
         ET.SubElement(add, "metadata", slotid=section.slot).append(new)
     else:
-        add = ET.SubElement(root, "variable-add", updateifexists="yes")
+        for key, value in changes.items():
+            _add(new, known[key], value)
+        add = ET.SubElement(root, "variable-update", mergestruct="yes")
         attributes = {
             "varid": section.varid, "class": section.class_name,
             "classpath": f"/{section.class_name}", "persistent": "yes",
@@ -214,9 +247,9 @@ def _request(section: Section, struct: ET.Element, values: dict[str, str | bool]
 def _add(struct: ET.Element, field: Field, value: str | bool) -> None:
     element = ET.SubElement(struct, "struct-element", fieldid=field.key)
     if field.kind == "bool":
-        ET.SubElement(element, "bool-val", val="true" if value else "false")
+        ET.SubElement(element, TAGS["bool"], val="true" if value else "false")
     else:
-        ET.SubElement(element, "string-val").text = str(value)
+        ET.SubElement(element, TAGS[field.kind]).text = str(value)
 
 
 def _accepted(document: bytes, varid: str) -> bool:
@@ -229,7 +262,7 @@ def _accepted(document: bytes, varid: str) -> bool:
     results = root.findall("variable-write-result")
     if root.tag != "variable-write-results" or not results:
         raise OutcomeUnknown("the NetBotz gave an unclear answer")
-    if any(r.get("result") for r in results):
+    if any(r.get("result", "success") != "success" for r in results):
         return False
     done = {r.get("op") for r in results}
     if "transaction" not in done or not any(r.get("varid") == varid for r in results):
@@ -238,16 +271,27 @@ def _accepted(document: bytes, varid: str) -> bool:
 
 
 class ApplianceConfig:
-    """Reads and changes the settings of one unit."""
+    """Reads and changes the settings of one unit.
+
+    `probe` tells whether the unit answers SNMP with a community and port.
+    Around a change of SNMP, `snmp_expected` is called before it is sent, with the
+    new read community, or None for the same one, and the port. `snmp_done` is
+    called afterwards and tells whether the unit may have made the change.
+    """
 
     def __init__(
         self,
         client: Client,
         store: Store,
+        probe: Callable[[str, int], bool],
+        snmp_expected: Callable[[str | None, int], None],
+        snmp_done: Callable[[bool], None],
         now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
         sleep: Callable[[float], None] = time.sleep,
     ) -> None:
         self._client, self._store, self._now, self._sleep = client, store, now_ms, sleep
+        self._probe = probe
+        self._snmp_expected, self._snmp_done = snmp_expected, snmp_done
         self._lock = threading.Lock()
 
     def read(self) -> dict[str, Any]:
@@ -255,6 +299,7 @@ class ApplianceConfig:
         for name, section in SECTIONS.items():
             shown: dict[str, Any] = {
                 "title": section.title,
+                "restarts": section.restarts,
                 "fields": [
                     {"key": f.key, "label": f.label, "kind": f.kind} for f in section.fields
                 ],
@@ -295,6 +340,12 @@ class ApplianceConfig:
             wanted["ntp1"] or wanted["ntp2"] or wanted["ntp3"]
         ):  # fmt: skip
             raise ConfigRefused("Enter at least one time server, or turn time servers off")
+        secrets = [f.key for f in section.fields if f.kind == "community" and wanted[f.key]]
+        if name == "snmp" and secrets and not wanted["enabled"]:
+            raise ConfigRefused(
+                "A new community can only be checked while SNMP is on. Change it first, then turn"
+                " SNMP off"
+            )
         if not self._lock.acquire(blocking=False):
             raise Stale("Another change is still being saved. Try again in a moment.")
         try:
@@ -309,20 +360,28 @@ class ApplianceConfig:
         before = _values(section, struct)
         if version != _version(struct):
             raise Stale("The settings changed in the meantime. Reload them and try again.")
-        if wanted == before:
+        changes = _changes(section, before, wanted)
+        if not changes:
             raise ConfigRefused("Nothing was changed")
-        request = _request(section, struct, wanted)
+        request = _request(section, struct, changes)
         # Logged before it is sent: if that fails, so does the change, and a
         # crash in between leaves a record that says the outcome is unknown.
         number = self._store.begin_config_change(
-            self._now(), name, json.dumps(before), json.dumps(wanted)
+            self._now(), name, json.dumps(before), json.dumps({**before, **changes})
         )
         outcome, after = "unknown", None
+        secrets = [f.key for f in section.fields if f.kind == "community" and f.key in changes]
+        worked: list[str] = []
+        if name == "snmp":
+            self._snmp_expected(str(wanted["read_community"]) or None, int(wanted["port"]))
         try:
             if _accepted(self._client.write(request), section.varid):
                 outcome = "not confirmed"
-                after = self._read_back(section, wanted)
-                if after == wanted:
+                # Secrets cannot be read back, so they are tried out instead.
+                plain = {k: "" if k in secrets else v for k, v in wanted.items()}
+                after = self._read_back(section, plain)
+                worked = [k for k in secrets if self._works(str(wanted[k]), wanted["port"])]
+                if after == plain and worked == secrets:
                     outcome = "confirmed"
             else:
                 outcome = "rejected"
@@ -332,6 +391,8 @@ class ApplianceConfig:
             outcome = "not sent"
             raise
         finally:
+            if name == "snmp":
+                self._snmp_done(outcome not in ("rejected", "not sent"))
             try:
                 self._store.end_config_change(
                     number, outcome, None if after is None else json.dumps(after)
@@ -340,6 +401,13 @@ class ApplianceConfig:
                 log.exception("could not log the outcome of change %d", number)
         log.info("NetBotz setting %s changed: %s", name, outcome)
         return {"outcome": outcome}
+
+    def _works(self, community: str, port: str | bool) -> bool:
+        for _ in range(PROBE_SECONDS // 5):
+            if self._probe(community, int(port)):
+                return True
+            self._sleep(5)
+        return False
 
     def _read_back(
         self, section: Section, wanted: dict[str, str | bool]
@@ -354,40 +422,3 @@ class ApplianceConfig:
             if after == wanted:
                 break
         return after
-
-
-class AdminDenied(Exception):
-    def __init__(self, message: str, status: int = 403) -> None:
-        super().__init__(message)
-        self.status = status
-
-
-class AdminGate:
-    """Checks the separate administrator password, for all units together."""
-
-    LIMIT, WINDOW = 5, 300.0
-
-    def __init__(self, password: str, clock: Callable[[], float] = time.monotonic) -> None:
-        self._password, self._clock = password.encode(), clock
-        self._lock = threading.Lock()
-        self._failures: list[float] = []
-
-    @property
-    def enabled(self) -> bool:
-        return bool(self._password)
-
-    def check(self, given: Any) -> None:
-        if not self.enabled:
-            raise AdminDenied("Configuration is turned off. Run ./install.sh --set-admin-password")
-        with self._lock:
-            now = self._clock()
-            self._failures = [t for t in self._failures if now - t < self.WINDOW]
-            if len(self._failures) >= self.LIMIT:
-                raise AdminDenied("Too many wrong passwords. Wait five minutes.", 429)
-            correct = isinstance(given, str) and hmac.compare_digest(
-                given.encode("utf-8", "replace"), self._password
-            )
-            if not correct:
-                self._failures.append(now)
-        if not correct:
-            raise AdminDenied("Wrong administrator password")

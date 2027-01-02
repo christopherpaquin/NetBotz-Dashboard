@@ -14,9 +14,6 @@ the service.
   --remove-device ID  Stop watching a NetBotz. Its history and page layout stay,
                       and come back if you add the same ID again.
   --set-password      Change the password of the dashboard's web page.
-  --set-admin-password
-                      Set the second password, which allows changing settings in
-                      the NetBotz itself from the web page.
   --trust-new-certificate[=ID]
                       Accept the current certificate of the first NetBotz, or of
                       the one named. Only if you changed it yourself.
@@ -43,7 +40,7 @@ while [[ $# -gt 0 ]]; do
       device="${2:-empty ID}"
       shift
       ;;
-    --set-password | --set-admin-password) action="${1#--}" ;;
+    --set-password) action="${1#--}" ;;
     --trust-new-certificate) trust=main ;;
     --trust-new-certificate=*) trust="${1#*=}" ;;
     -h | --help)
@@ -111,7 +108,7 @@ cd "$repo"
 setup() { "$python" -m netbotz_dashboard.setup_env "$@" "${ask[@]}"; }
 trusted() { [[ "$trust" != "$1" ]] || echo --trust-new-certificate; }
 
-[[ "$action" != set-*password ]] || "$python" -m netbotz_dashboard.setup_env "$env_file" "--$action"
+[[ "$action" != set-password ]] || "$python" -m netbotz_dashboard.setup_env "$env_file" "--$action"
 case "$action" in
   add-device)
     [[ ! -e "devices/$device.env" ]] || die "$device exists already: edit devices/$device.env"

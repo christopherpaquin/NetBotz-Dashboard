@@ -5,6 +5,9 @@ manuals do not describe it. This is what we learned by watching that page's
 traffic on a **Rack Monitor 450 with firmware 4.6.4**. Other models and
 versions may differ. Nothing here comes from decompiling Schneider software.
 
+This page explains the ideas. The [XML reference](xml-reference.md) lists every call
+and option.
+
 - [Before you start](#-before-you-start)
 - [Your first query](#-your-first-query)
 - [Ways to ask](#-ways-to-ask)
@@ -210,8 +213,8 @@ Network counters refresh only about every 15 seconds.
 ## ✏️ Changing settings
 
 These requests are what Advanced View sends. We repeated them with our own code
-for the time servers, DNS, and location, and the dashboard now uses them for
-those.
+for the time servers, DNS, SNMP, and location, and the changes were still there
+after a restart.
 
 ⚠️ **A wrong value can cut the appliance off from your network.** Before you
 change anything, save the old answer, and have a way to reach the unit.
@@ -222,21 +225,21 @@ Changes are a `POST` to `/xmlWrite` with a form field named `WRITE`:
 curl -sk -u "$NBUSER" --data-urlencode "WRITE=$CHANGE" "$NB/xmlWrite"
 ```
 
-**A setting**, here the time servers, is replaced as a whole. Query it first and
-send every field back, not only the one you change:
+**A setting**, here a time server. With `mergestruct="yes"`, send only the fields
+you want to change; the appliance keeps the others:
 
 ```xml
-<variable-write><variable-add updateifexists="yes">
+<variable-write><variable-update mergestruct="yes">
   <variable varid="nbNTP" class="nbNTPSettings" classpath="/nbNTPSettings" persistent="yes">
     <struct-val>
-      <struct-element fieldid="enable"><bool-val val="true"/></struct-element>
       <struct-element fieldid="ntp1"><string-val>192.0.2.10</string-val></struct-element>
-      <struct-element fieldid="ntp2"><string-val>192.0.2.11</string-val></struct-element>
-      <struct-element fieldid="ntp3"><string-val></string-val></struct-element>
     </struct-val>
   </variable>
-</variable-add></variable-write>
+</variable-update></variable-write>
 ```
+
+Advanced View uses `<variable-add updateifexists="yes">` for time servers instead.
+That replaces the whole setting, so it needs every field.
 
 **A detail of something**, such as the location of the unit, uses `meta-add`:
 
@@ -258,12 +261,17 @@ look for `result="general-error"`, then query the value again to be sure:
 </variable-write-results>
 ```
 
-DNS works the same way, with the variable `nbDNS` and the class `nbDNSSettings`.
-`nbDNS_status` then shows what is in use. In `nbLocationData`, leave a field out to
-clear it.
+| Setting | Variable | Class |
+| --- | --- | --- |
+| Time servers | `nbNTP` | `nbNTPSettings` |
+| DNS | `nbDNS`, and `nbDNS_status` shows what is in use | `nbDNSSettings` |
+| SNMP | `nbSNMPAgent` | `nbSNMPSettings` |
 
-Fields of type `password-val` come back blank when read. We have not tested what
-sending a blank one does, so it may erase the password.
+- In `nbLocationData`, leave a field out to clear it.
+- Fields of type `password-val`, such as `read_community`, always read as blank. With
+  `mergestruct`, leave them out to keep them, or send a new value.
+- ⚠️ About a minute after an SNMP setting **changes**, the unit restarts itself and
+  is away for about five minutes. Advanced View causes the same.
 
 ---
 
@@ -273,6 +281,7 @@ sending a blank one does, so it may erase the password.
   connection until it was power-cycled. We do not know for certain why.
 - In Advanced View, entering a new time server and pressing *Set time now* in one
   go corrected the clock twice. Save first, then sync.
+- A read/write SNMP community also works for reading.
 - The speaker sensor said *Connected* with nothing plugged in until the camera
   pod was reconnected.
 - Listening, recording, and two-way audio need a licence. See `nbFeature`.

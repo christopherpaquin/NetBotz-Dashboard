@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import secrets
 import socket
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -240,3 +243,62 @@ class NetworkMonitor:
                 ("sent", "Network sent", sent),
             )
         ]
+
+
+class SnmpChoice:
+    """Which community and port to use for a unit: those of .env, or those set
+    later from the dashboard. Editing .env makes it count again.
+
+    New ones are used only once they are seen to work. Until then they are
+    pending, because the unit may be restarting, or its answer was lost.
+    """
+
+    KEY = "snmp"
+
+    def __init__(
+        self, store: Any, community: str, port: int, probe: Callable[[str, int], bool]
+    ) -> None:
+        self._store, self._probe = store, probe
+        self._env = hashlib.sha256(f"{community} {port}".encode()).hexdigest()
+        self._lock = threading.Lock()
+        self.community, self.port = community, port
+        self.pending: tuple[str, int] | None = None
+        self._before: tuple[str, int] | None = None
+        saved = json.loads(store.get(self.KEY) or "{}")
+        if saved.get("env") == self._env:
+            self.community, self.port = str(saved["community"]), int(saved["port"])
+            if saved.get("pending"):
+                self.pending = (str(saved["pending"][0]), int(saved["pending"][1]))
+
+    def expect(self, community: str | None, port: int) -> None:
+        """Take note of settings before they are sent to the unit, so that they
+        are not lost if this program stops. None means the same community as
+        before, which can itself still be pending."""
+        with self._lock:
+            self._before = self.pending
+            latest = self.pending[0] if self.pending else self.community
+            new = (latest if community is None else community, port)
+            self.pending = None if new == (self.community, self.port) else new
+            self._save()
+
+    def forget(self) -> None:
+        """The unit did not take the settings of the last `expect`."""
+        with self._lock:
+            self.pending = self._before
+            self._save()
+
+    def settle(self) -> bool:
+        """Use the pending settings if they work now."""
+        with self._lock:
+            if not self.pending or not self.pending[0] or not self._probe(*self.pending):
+                return False
+            (self.community, self.port), self.pending = self.pending, None
+            self._save()
+            return True
+
+    def _save(self) -> None:
+        value = {
+            "env": self._env, "community": self.community, "port": self.port,
+            "pending": self.pending,
+        }  # fmt: skip
+        self._store.put(self.KEY, json.dumps(value))

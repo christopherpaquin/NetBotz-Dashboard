@@ -22,6 +22,7 @@ CLOCK_STEP_MS = 2_000
 SNAPSHOT_MAX_AGE_MS = 30_000
 SNAPSHOT_RES = "640x480"
 NETWORK_SECONDS = 3
+SETTLE_MS = 30_000
 SOUND_COOLDOWN_MS = 10_000
 
 
@@ -53,6 +54,9 @@ class Collector:
         self.product: dict[str, str] = {}
         self.sounds: list[Sound] = []
         self._details_read = 0
+        # Set by the page's app; tries SNMP settings that could not be checked yet.
+        self.settle_network: Callable[[], None] | None = None
+        self._settled = 0
         self._sound_lock = threading.Lock()
         self._sound_played = 0
         self.error: str | None = "starting"
@@ -132,10 +136,11 @@ class Collector:
 
     def run_network(self) -> None:
         """Runs in its own thread, so slow SNMP never delays the sensors."""
-        while self.network and not self._stop.is_set():
+        while not self._stop.is_set():
             try:
-                now = self._now()
-                if sensors := self.network.poll(now):
+                self._settle_network(self._now())
+                now, network = self._now(), self.network
+                if network and (sensors := network.poll(now)):
                     self._store.record(sensors, set(), 0, now, polled=False)
             except Exception:
                 log.exception("network poll failed")
@@ -178,6 +183,20 @@ class Collector:
         if sensor["id"].startswith("snmp."):
             return bool(self.network and self.network.status["ok"])
         return self.error is None and self._now() - sensor["seen_ms"] < 60_000
+
+    def _settle_network(self, now: int) -> None:
+        silent = self.network is None or not self.network.status["ok"]
+        if silent and self.settle_network and now - self._settled >= SETTLE_MS:
+            self._settled = now
+            self.settle_network()
+
+    def use_network(self, network: NetworkMonitor) -> None:
+        """Read the traffic with other SNMP settings from now on."""
+        self.network = network
+
+    def expect_restart(self) -> None:
+        if self._alerter:
+            self._alerter.expect_restart(self._now())
 
     def check_alerts(self) -> None:
         if self._alerter:

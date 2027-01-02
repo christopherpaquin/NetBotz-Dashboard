@@ -343,6 +343,13 @@ class Client:
         found = root.find(f"variable[@varid='{varid}']")
         return found if found is not None else ET.Element("variable")
 
+    def everything(self) -> bytes:
+        """All variables with all details: about 1 MB. Only for a survey."""
+        return self._query(
+            "<variable-query><result-filter><incmeta/></result-filter>"
+            '<type-class-query class=""/></variable-query>'
+        )
+
     def write(self, change: str) -> bytes:
         """Send a change once and return the appliance's answer."""
         self._acquire()

@@ -46,6 +46,15 @@ class Store:
         with self._lock:
             self._db.close()
 
+    def get(self, key: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT value FROM state WHERE key=?", (key,)).fetchone()
+        return str(row[0]) if row else None
+
+    def put(self, key: str, value: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO state VALUES (?,?)", (key, value))
+
     def last_poll(self) -> int | None:
         with self._lock:
             row = self._db.execute("SELECT value FROM state WHERE key='last_poll'").fetchone()

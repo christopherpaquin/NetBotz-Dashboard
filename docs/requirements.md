@@ -4,7 +4,9 @@
 
 - Live camera, sensor readings, alerts, history, and a motion timeline for
   NetBotz appliances.
-- Changing selected settings of the appliance, behind a second password.
+- Changing selected settings of the appliance. The owner decided that the
+  dashboard login is enough for this, and that SNMP communities are shown.
+- A phone layout that is independent of the one for larger screens.
 - Long-term history kept locally, because the appliance holds only hours.
 - A shared layout that anyone with the login can rearrange and save.
 - Several units, each with its own page, and an overview.
@@ -45,9 +47,10 @@ See [How to query a NetBotz](appliance-api.md).
   such as the test sound exist only on a unit's own page.
 - A pod counts as disconnected only if the appliance says so. Not knowing neither
   starts nor ends an alert.
-- A setting of the appliance is replaced as a whole. The dashboard sends back
-  every field it does not know exactly as it was, and refuses a setting that holds
-  a password or a field of an unexpected kind.
+- Settings are changed by sending only the changed fields, so the appliance keeps
+  what it does not show. Location data is replaced as a whole, with every field the
+  dashboard does not know sent back as it was.
+- SNMP communities cannot be read back, so a new one is tried out with a query.
 - A change is logged before it is sent, sent once, and read back. If the connection
   breaks after sending, the outcome is reported as unknown, not as failed.
 - There is no nginx or Apache. Python's own HTTPS server is enough for a few

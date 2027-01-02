@@ -248,10 +248,9 @@ def test_set_password(tmp_path, monkeypatch, capsys):
         def readline(self):
             return self.text
 
-    monkeypatch.setattr("sys.stdin", Typed("short\n"))
-    with pytest.raises(ConfigError, match="8 characters"):
-        set_password(env)
-    assert "PASSWORD=old" in env.read_text()
+    monkeypatch.setattr("sys.stdin", Typed("apc\n"))  # any length is the owner's choice
+    set_password(env)
+    assert "PASSWORD=apc\n" in env.read_text()
     monkeypatch.setattr("sys.stdin", Typed("new pass#=1\n"))
     set_password(env)
     assert env.read_text() == "# keep me\nDASHBOARD_PASSWORD=new pass#=1\nOTHER=1\n"
@@ -261,13 +260,31 @@ def test_set_password(tmp_path, monkeypatch, capsys):
     assert len(generated) >= 20 and generated not in capsys.readouterr().out
 
 
-def test_admin_password_must_be_different(two, tmp_path, monkeypatch):
+def test_old_admin_password_line_is_ignored(two):
     conf = two[3] / "config.env"
-    text = conf.read_text().replace("DASHBOARD_PASSWORD=pw", "DASHBOARD_PASSWORD=same password")
-    for admin, fine in (("same password", False), ("short", False), ("another one", True)):
-        conf.write_text(f"{text}ADMIN_PASSWORD={admin}\n")
-        if fine:
-            assert load(conf).admin_password == admin
-        else:
-            with pytest.raises(ConfigError, match="ADMIN_PASSWORD"):
-                load(conf)
+    conf.write_text(conf.read_text() + "ADMIN_PASSWORD=x\n")
+    assert load(conf).allow_config is True
+    conf.write_text(conf.read_text() + "ALLOW_CONFIG=false\n")
+    assert load(conf).allow_config is False
+
+
+def test_home_screen_files_need_no_login_and_nothing_else_changes(two):
+    call = two[0]
+    for base in ("/", "/d/attic/"):
+        code, manifest = call(f"{base}manifest.webmanifest", login=None)
+        assert code == 200 and manifest["start_url"] == "./"
+        assert call(f"{base}icon-192.png", login=None)[0] == 200
+    for path in ("/icon.svg", "/style.css", "/other.png", "/d/attic/x/icon-192.png"):
+        assert call(path, login=None)[0] == 401
+
+
+def test_camera_size_and_phone_order_are_settings_of_one_unit(two):
+    call = two[0]
+    now = call("/d/attic/api/status")[1]["settings"]
+    new = {"camera": {**now["camera"], "size": "160x120"},
+           "phone": {"order": ["motion", "camera"], "hidden": ["status"]}}  # fmt: skip
+    body = {"version": now["version"], "settings": new}
+    code, saved = call("/d/attic/api/settings", body, "PUT")
+    assert code == 200 and saved["phone"] == new["phone"] and saved["layout"] == now["layout"]
+    sizes = {c["id"]: c["size"] for c in call("/api/status")[1]["cameras"]}
+    assert sizes == {f"{CAM}@main": "640x480", f"{CAM}@attic": "160x120"}

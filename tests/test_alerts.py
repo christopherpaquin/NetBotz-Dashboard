@@ -411,3 +411,14 @@ def test_pod_messages_can_be_turned_off(rig):
     for _ in range(13):
         rig.step(50)
     assert rig.log() == [("pod.cam", 1)] and not rig.store.waiting_alerts()
+
+
+def test_an_expected_restart_gets_twice_the_time(rig):
+    rig.step(50)
+    rig.alerter.expect_restart(rig.now)
+    for _ in range(19):
+        rig.step(seconds=30, poll=False)
+    assert rig.log() == []
+    for _ in range(3):
+        rig.step(seconds=30, poll=False)
+    assert rig.log() == [("appliance", 2)]

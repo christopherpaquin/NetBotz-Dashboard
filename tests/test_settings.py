@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,8 @@ def test_example_equals_the_defaults():
 
 
 def test_save_keeps_comments_and_backs_up(conf):
-    conf.write_text(EXAMPLE.replace("# C or F", "# my own note") + "motion = 1 1 6 4\n")
+    text = EXAMPLE.replace("# C or F", "# my own note")
+    conf.write_text(text.replace("[layout]\n", "[layout]\nmotion = 1 1 6 4\n"))
     s = Settings(conf)
     now = s.current()
     new = body(now)
@@ -93,9 +95,50 @@ def test_bad_settings_are_refused(bad):
         validate(bad)
 
 
-def test_every_theme_is_styled_and_offered():
-    static = Path(__file__).parent.parent / "netbotz_dashboard" / "static"
-    css, page = (static / "style.css").read_text(), (static / "index.html").read_text()
-    for theme in CHOICES["display", "theme"]:
-        assert f'<option value="{theme}">' in page
-        assert theme == "auto" or f":root[data-theme={theme}]" in css
+STATIC = Path(__file__).parent.parent / "netbotz_dashboard" / "static"
+
+
+def luminance(color):
+    color = color[1:] if len(color) == 7 else "".join(c * 2 for c in color[1:])
+    parts = [int(color[i : i + 2], 16) / 255 for i in (0, 2, 4)]
+    parts = [p / 12.92 if p <= 0.04045 else ((p + 0.055) / 1.055) ** 2.4 for p in parts]
+    return 0.2126 * parts[0] + 0.7152 * parts[1] + 0.0722 * parts[2]
+
+
+def contrast(a, b):
+    low, high = sorted((luminance(a), luminance(b)))
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.parametrize("theme", [t for t in CHOICES["display", "theme"] if t != "auto"])
+def test_every_theme_is_offered_complete_and_readable(theme):
+    assert f'["{theme}", ' in (STATIC / "app.js").read_text()
+    css = (STATIC / "style.css").read_text()
+    (rule,) = re.findall(rf"^\[data-theme={theme}\] {{(.*)}}$", css, re.M)
+    colors = dict(re.findall(r"--([a-z0-9-]+):(#[0-9a-f]+);", rule))
+    for name, least in (("ink", 7), ("ink2", 4.5), ("title", 4.5), ("series", 3), ("series2", 3),
+                        ("series3", 3), ("good", 3), ("warn", 3), ("critical", 3)):  # fmt: skip
+        color = colors.get(name, colors["ink"]) if name == "title" else colors[name]
+        assert contrast(color, colors["surface"]) >= least, name
+    assert contrast(colors["ink"], colors["page"]) >= 7
+    assert contrast(colors["on-series"], colors["series"]) >= 3
+    if "head" in colors:
+        assert contrast(colors["head-ink"], colors["head"]) >= 4.5
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"camera": {"size": "big"}}, {"camera": {"size": "640x480\nx"}}, {"phone": {"order": [5]}},
+     {"phone": {"order": ["x y"]}}, {"phone": {"hidden": ["nope"]}}, {"phone": {"other": []}}],
+)  # fmt: skip
+def test_bad_camera_size_and_phone_settings(bad):
+    with pytest.raises(SettingsError):
+        validate(bad)
+
+
+def test_phone_settings_survive_the_file(conf):
+    s = Settings(conf)
+    now = s.current()
+    s.save({"phone": {"order": ["motion", "value:a@b", "motion"], "hidden": []}}, now["version"])
+    assert s.current()["phone"] == {"order": ["motion", "value:a@b"], "hidden": []}
+    assert "order = motion value:a@b\n" in conf.read_text()
