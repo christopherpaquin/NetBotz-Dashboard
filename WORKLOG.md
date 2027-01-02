@@ -63,5 +63,5 @@
 ## 2027-01-01 21:00
 **Task:** Mark alerts as seen, sound for alerts, trend line switch.
 **Decision:** No motion pictures in Slack: a webhook cannot carry them, and the owner chose to skip that. Quiet hours were added to the sound although nobody asked.
-**Why:** The speaker is in a bedroom, and a repeating sound at night would get the whole feature turned off.
+**Why:** A sound that repeats at night would get the whole feature turned off.
 **Progress:** Tested with a simulated unit. No speaker is connected to the real one yet.
