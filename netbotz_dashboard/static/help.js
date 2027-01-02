@@ -26,6 +26,7 @@ const HELP = {
   "sound.sound": "Which sound to play. These are the Play Audio actions of the NetBotz. You can add more under Configure, Alerting.",
   "sound.repeat": "Plays the sound again until the problem is over or someone presses Mark as seen.",
   "sound.from": "No sound between these two times, for example 22:00 to 07:00. What is still wrong afterwards sounds then. Leave both empty for no quiet hours. This uses the clock of the computer that runs the dashboard.",
+  "device.clock": "The clock of the NetBotz, compared with the computer that runs this dashboard. Differences under 2 seconds count as correct. The NetBotz asks its time server only about once a day, so some seconds are normal in between. This dashboard corrects its own times for it.",
   "edit.hours": "How far back the graphs and the motion list go. This changes only what you see now.",
   "edit.edit": "Change what is on the page: move, resize, add, and remove widgets, and change the settings of this dashboard.",
   "edit.add": "Add a sensor, graph, gauge, camera, or list. Modules marked as sample show made-up data.",

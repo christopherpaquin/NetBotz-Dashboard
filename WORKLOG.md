@@ -95,3 +95,9 @@
 **Decision:** Clearing hides an alert in the dashboard for everyone and writes nothing to the appliance. An alert of the appliance can be cleared only once it is over.
 **Why:** The appliance offers no way to delete an alert; it forgets them after about a day. Hiding one that is still going on would hide a real problem, and for that there are "mark as seen" and "resolve".
 **Progress:** Test fixtures now stop their servers before closing them. Closing alone left threads spinning and slowed the whole test run.
+
+## 2027-01-02 13:14
+**Task:** The owner asked what "clock off by 10 s" is based on.
+**Decision:** Compare the appliance's time with the moment its answer arrives, not with the middle of the request. The page now says what it compares with, and whether the clock is behind or ahead.
+**Why:** The appliance notes its time when it answers, so each slow answer made the clock look about 2 s better or worse than it was. The drift itself is real: it loses about 13 s a day and asks its time server once a day.
+**Progress:** done. The sync interval of the appliance was not changed.

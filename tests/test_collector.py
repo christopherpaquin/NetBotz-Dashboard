@@ -241,3 +241,17 @@ def test_no_picture_is_taken_while_the_camera_pod_is_disconnected(rig):
     fake.read = unplugged
     make().poll_once()
     assert motions(store)[0]["error"] == "camera disconnected" and fake.frames == 0
+
+
+def test_a_slow_answer_does_not_look_like_a_wrong_clock(rig):
+    world, fake, _, make, _ = rig
+    fake.offset, quick = -10_000, fake.read
+
+    def slow(start, end):
+        world["now"] += 4_000  # the time passes before the appliance looks at its clock
+        return quick(start, end)
+
+    fake.read = slow
+    collector = make()
+    collector.poll_once()
+    assert collector.status()["clock_offset_ms"] == -10_000

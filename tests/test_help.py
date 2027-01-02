@@ -32,7 +32,7 @@ def test_everything_is_explained():
     wanted |= set(re.findall(r'data-help="([^"]+)"', (STATIC / "index.html").read_text()))
     wanted |= {f"device.{name}" for name in (*WORDS, "alarms")}
     wanted |= {f"report.{re.sub(r'_[01]$', '', name)}" for name in REPORT_WORDS}
-    groups = "threshold|action|profile|step|mail|edit|messages|alerts|live"
+    groups = "threshold|action|profile|step|mail|edit|messages|alerts|live|device"
     for name in ("alerting.js", "app.js", "alerts.js"):
         wanted |= set(re.findall(rf'"((?:{groups})\.[a-z_]+)"', (STATIC / name).read_text()))
     # Made from "threshold" or "action" in the page's code

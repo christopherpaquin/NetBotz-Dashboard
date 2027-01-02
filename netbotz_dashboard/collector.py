@@ -80,7 +80,8 @@ class Collector:
         # The appliance accepts an end in the future, which covers clock drift.
         reading = self._client.read(since + guess, before + guess + DAY_MS)
         after = self._now()
-        return reading, reading.device_now - (before + after) // 2, after
+        # The appliance notes its time when it answers, which can be seconds after we asked.
+        return reading, reading.device_now - after, after
 
     def poll_once(self) -> None:
         now = self._now()

@@ -146,6 +146,10 @@ varid=\"nbAlinkEnc_0_6_TEMP\"/></variable-query>"
   the start.
 - Use the appliance's `now`, not your own clock: it may be wrong. When its clock
   is corrected, stored entries move with it.
+- `now` is taken when the answer is sent. To measure how far the clock is off,
+  compare it with the time the answer arrived. Some answers take seconds.
+- The clock is set from the time server only once a day (`nbPeriodicNTPSync`,
+  `interval` 86400 seconds). Ours loses about 13 seconds a day in between.
 - It is short: 12 hours of motion and less of other sensors on our unit. A
   restart can clear it.
 

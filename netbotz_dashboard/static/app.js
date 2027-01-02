@@ -566,7 +566,7 @@ function networkInto(w, s) {
   else w.body.firstChild.firstChild.replaceWith(top);
   trendInto(w, async (a, b) => { const [p, q] = await Promise.all([history("snmp.received")(a, b), history("snmp.sent")(a, b)]); return trafficMirror(p, p.points, q.points); });
 }
-const fact = (name, value) => el("div", {}, el("span", { className: "sub" }, name), el("strong", {}, value));
+const fact = (name, value, help) => el("div", {}, el("span", { className: "sub" }, name, ...(help ? helpFor(help, name) : [])), el("strong", {}, value));
 function networkFacts() {
   const n = state.network;
   if (!n?.ok) return [fact("Network", n ? "No SNMP answer" : "SNMP is off")];
@@ -575,7 +575,7 @@ function networkFacts() {
 function deviceFacts() {
   const p = state.product, n = state.network, off = state.appliance.clock_offset_ms;
   return [fact("Model", p.model || "Unknown"), fact("Firmware", p.firmware || "Unknown"), ...(n?.ok ? [fact("Running for", ago(n.started_ms))] : []),
-    fact("Clock", off === null ? "Unknown" : Math.abs(off) < 2000 ? "Correct" : `Off by ${Math.round(Math.abs(off) / 1000)} s`), ...networkFacts()];
+    fact("Clock", off === null ? "Unknown" : Math.abs(off) < 2000 ? "Correct" : `${Math.round(Math.abs(off) / 1000)} s ${off < 0 ? "behind" : "ahead"}`, "device.clock"), ...networkFacts()];
 }
 function unitInto(w, id) {
   const u = unitOf(id);
