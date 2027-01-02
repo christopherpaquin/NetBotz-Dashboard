@@ -18,12 +18,14 @@ from netbotz_dashboard.settings import PageSettings, Settings
 from netbotz_dashboard.setup_env import complete
 from netbotz_dashboard.store import Store
 
-PORT = free_port()
+PORT = 0  # a new one for each test
 
 
 @pytest.fixture
 def site(appliance, cert, tmp_path, monkeypatch):
     monkeypatch.setattr(server_module.time, "sleep", lambda s: None)
+    global PORT
+    PORT = free_port()
     env = tmp_path / "env"
     env.write_text(
         f"NETBOTZ_HOST=127.0.0.1\nNETBOTZ_PORT={appliance.port}\nNETBOTZ_USER=u\n"

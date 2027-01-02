@@ -19,13 +19,13 @@ from netbotz_dashboard.settings import PageSettings, Settings
 from netbotz_dashboard.setup_env import complete_device, set_password
 
 CAM = "nbOwlEnc_0_CAMERA"
-PORT = free_port()
 
 
 @pytest.fixture
 def two(cert, tmp_path, monkeypatch):
     monkeypatch.setattr(server_module.time, "sleep", lambda s: None)
     fakes = [Appliance(*cert), Appliance(*cert)]
+    port = free_port()
 
     def unit(fake):
         return (
@@ -36,7 +36,7 @@ def two(cert, tmp_path, monkeypatch):
     conf = tmp_path / "conf"
     (conf / "devices").mkdir(parents=True)
     (conf / "config.env").write_text(
-        unit(fakes[0]) + f"DASHBOARD_BIND=127.0.0.1\nDASHBOARD_PORT={PORT}\nDASHBOARD_USER=me\n"
+        unit(fakes[0]) + f"DASHBOARD_BIND=127.0.0.1\nDASHBOARD_PORT={port}\nDASHBOARD_USER=me\n"
         f"DASHBOARD_PASSWORD=pw\nDASHBOARD_CERT={cert[0]}\nDASHBOARD_KEY={cert[1]}\n"
         f"DATA_DIR={tmp_path}/data\n"
     )
@@ -58,7 +58,7 @@ def two(cert, tmp_path, monkeypatch):
 
     def call(path, body=None, method="GET", login="me:pw"):
         request = urllib.request.Request(
-            f"https://127.0.0.1:{PORT}" + path,
+            f"https://127.0.0.1:{port}" + path,
             data=None if body is None else json.dumps(body).encode(),
             method=method,
             headers={"Content-Type": "application/json"},
