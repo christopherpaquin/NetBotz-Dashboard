@@ -11,21 +11,36 @@ from __future__ import annotations
 
 import copy
 import hashlib
-import json
 import logging
 import math
 import re
 import secrets
-import threading
-import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from .appliance_config import CONFIRM_SECONDS, ConfigRefused, Field, Stale, accepted, check
-from .client import ApplianceError, Client, OutcomeUnknown
-from .store import Store
+from .appliance_change import (
+    ALWAYS,
+    ODD,
+    Changes,
+    Plan,
+    Snapshot,
+    check_label,
+    check_schedule,
+    detail_of,
+    fields_of,
+    in_order,
+    label_of,
+    make,
+    put,
+    request_of,
+    slot_of,
+    text_of,
+    times_in_words,
+    value_of,
+    whole_number,
+)
+from .appliance_config import ConfigRefused, Field, Stale, check
 
 log = logging.getLogger(__name__)
 
@@ -68,16 +83,15 @@ CLASSES = (
     "nbAlertProfile", "nbSMTPSettings", "nbSensor", "nbEnclosure", *CHOICES,
 )  # fmt: skip
 DEFAULT_PROFILE = "nbAlertProfile_default"
-ALWAYS = "0 0 0 0 0 0 0"
 FOREVER = 1_000_000  # what Advanced View stores for "until return to normal"
 MAX_PAUSE_MINUTES = 7 * 24 * 60
 MAX_SEQUENCES = 20
 NO_PORT = "4294967295"
+NO_PORTS = (NO_PORT, "-1")
 ENCRYPTION = (
     "None", "If available, no verification", "Required, no verification",
     "Required, verify certificate", "Required, verify certificate and host name",
 )  # fmt: skip
-ODD = "This NetBotz stores it in a way we do not know"
 ADDRESS_RE = re.compile(r"[^\s,;<>\"']{1,120}")
 HIDDEN = "password"
 TAGS = {
@@ -125,73 +139,14 @@ class Kind:
     usable: bool
 
 
-def _text(element: ET.Element | None) -> str:
-    return (element.text or "").strip() if element is not None else ""
-
-
-def _fields(struct: ET.Element | None) -> dict[str, ET.Element]:
-    """The values in a structure by name, or nothing if it is an odd one."""
-    if struct is None or struct.tag != "struct-val":
-        return {}
-    return {e.get("fieldid", ""): e[0] for e in struct if len(e) == 1}
-
-
-def _slot(variable: ET.Element, name: str) -> ET.Element | None:
-    return variable.find(f"metadata[@slotid='{name}']/*")
-
-
-def _label(variable: ET.Element) -> str:
-    return " ".join(_text(_slot(variable, "nbLabel")).split()) or variable.get("varid", "")
-
-
 def _class(variable: ET.Element) -> str:
     return variable.get("classpath", "").rsplit("/", 1)[-1]
 
 
-def _number(text: str) -> float | None:
-    try:
-        number = float(text)
-    except ValueError:
-        return None
-    return number if math.isfinite(number) else None
-
-
-def _value(element: ET.Element | None) -> Any:
-    """A stored value in the form that the page uses. Passwords stay empty."""
-    if element is None or element.tag == "password-val":
-        return ""
-    if element.tag == "bool-val":
-        return element.get("val") == "true"
-    if element.tag in ("double-val", "i32-val", "u32-val", "utc-val"):
-        number = _number(_text(element))
-        return number if element.tag == "double-val" or number is None else int(number)
-    if element.tag.endswith("-list-val"):
-        return [_text(e) for e in element]
-    return _text(element)
-
-
-def _element(tag: str, value: Any) -> ET.Element:
-    element = ET.Element(tag)
-    if tag == "bool-val":
-        element.set("val", "true" if value else "false")
-    elif tag.endswith("-list-val"):
-        for item in value:
-            ET.SubElement(element, tag.replace("-list", "")).text = item
-    else:
-        element.text = f"{value:.6f}" if tag == "double-val" else str(value)
-        if tag == "nls-string-val":
-            element.set("raw", str(value))
-    return element
-
-
-def _put(struct: ET.Element, name: str, value: ET.Element) -> None:
-    ET.SubElement(struct, "struct-element", fieldid=name).append(value)
-
-
 def _param(struct: ET.Element | None) -> Param | None:
     """None if the appliance describes it in a way that we do not know."""
-    found = _fields(struct)
-    values = {k: _value(v) for k, v in found.items()}
+    found = fields_of(struct)
+    values = {k: value_of(v) for k, v in found.items()}
     type_, subtype = str(values.get("type", "")), str(values.get("subtype", ""))
     sub, _, of = subtype.partition(":")
     default = found.get("default")
@@ -213,7 +168,7 @@ def _param(struct: ET.Element | None) -> Param | None:
         }.get(sub, "text")  # fmt: skip
     return Param(
         id=str(values["id"]), type=type_, kind=kind, label=str(values.get("label", values["id"])),
-        default=_shown(kind, _value(default)), low=values.get("min_val"),
+        default=_shown(kind, value_of(default)), low=values.get("min_val"),
         high=values.get("max_val"), options=options, choices=of,
         unit=str(values.get("units", "")).removeprefix("nbUnits_"),
         advanced=values.get("advanced") is True, absolute=from_input and sub != "rate",
@@ -238,44 +193,25 @@ def _stored(param: Param, value: Any) -> ET.Element:
         value = ",".join(value)
     elif param.type == "stringlist":
         value = value.split("\n")
-    return _element(TAGS[param.type], value)
+    return make(TAGS[param.type], value)
 
 
 def _kinds(variables: list[ET.Element], usable: set[str]) -> dict[str, Kind]:
     kinds = {}
     for variable in variables:
-        found = _fields(variable.find("struct-val"))
-        params = [_param(v) for k, v in sorted(found.items(), key=_order) if k.startswith("parm_")]
+        found = fields_of(variable.find("struct-val"))
+        params = [
+            _param(v) for k, v in sorted(found.items(), key=in_order) if k.startswith("parm_")
+        ]
         known = {p.id: p for p in params if p}
         varid = variable.get("varid", "")
+        needs = str(value_of(fields_of(found.get("inp_0")).get("class_req")))
         kinds[varid] = Kind(
-            varid, _label(variable), str(_value(_fields(found.get("inp_0")).get("class_req"))),
-            known, {k: _value(v) is True for k, v in found.items() if k.startswith("caninc")},
+            varid, label_of(variable), needs,
+            known, {k: value_of(v) is True for k, v in found.items() if k.startswith("caninc")},
             varid in usable and len(known) == len(params),
         )  # fmt: skip
     return kinds
-
-
-def _order(item: tuple[str, Any]) -> tuple[str, int]:
-    name, _, number = item[0].rpartition("_")
-    return name, int(number) if number.isdigit() else 0
-
-
-@dataclass
-class Snapshot:
-    """Everything about alerting in the appliance at one moment."""
-
-    now: int  # of the appliance's clock, in milliseconds
-    variables: dict[str, ET.Element]
-
-    def of(self, name: str) -> list[ET.Element]:
-        return [v for v in self.variables.values() if name in v.get("classpath", "").split("/")]
-
-    def get(self, varid: Any, name: str) -> ET.Element:
-        found = self.variables.get(varid) if isinstance(varid, str) else None
-        if found is None or name not in found.get("classpath", "").split("/"):
-            raise Stale("This no longer exists in the NetBotz. Reload and try again.")
-        return found
 
 
 def _version(variable: ET.Element) -> str:
@@ -288,33 +224,11 @@ def _version(variable: ET.Element) -> str:
 def _settings(variable: ET.Element) -> dict[str, tuple[str, ET.Element]]:
     """Parameter id -> (where it is stored, its value)."""
     found = {}
-    for name, struct in _fields(variable.find("struct-val")).items():
-        inner = _fields(struct)
+    for name, struct in fields_of(variable.find("struct-val")).items():
+        inner = fields_of(struct)
         if name.startswith("parm_") and "setting" in inner:
-            found[_text(inner.get("id"))] = (name, inner["setting"])
+            found[text_of(inner.get("id"))] = (name, inner["setting"])
     return found
-
-
-def check_label(value: Any) -> str:
-    text = " ".join(value.split()) if isinstance(value, str) else ""
-    if not text or len(text) > 64 or not text.isprintable() or "%{" in text:
-        raise ConfigRefused("Enter a name of at most 64 characters")
-    return text
-
-
-def check_schedule(value: Any) -> str:
-    """Seven days from Sunday. A day is 0, or 24 hexadecimal digits, one for each
-    hour. Its bits are the quarter hours, the first one lowest, and mean off."""
-    days = value.upper().split() if isinstance(value, str) else []
-    if len(days) != 7 or any(d != "0" and not re.fullmatch(r"[0-9A-F]{24}", d) for d in days):
-        raise ConfigRefused("The schedule is not valid")
-    return " ".join("0" if set(d) == {"0"} else d for d in days)
-
-
-def _whole(label: str, value: Any, low: float, high: float) -> int:
-    if type(value) is not int or not low <= value <= high:
-        raise ConfigRefused(f"{label}: must be a whole number from {low:g} to {high:g}")
-    return value
 
 
 def _check(param: Param, value: Any, snap: Snapshot, sensor: ET.Element | None, old: Any) -> Any:
@@ -325,10 +239,10 @@ def _check(param: Param, value: Any, snap: Snapshot, sensor: ET.Element | None, 
             raise ConfigRefused(f"{name}: must be on or off")
         return value
     if param.kind == "state":
-        enum = _slot(sensor, "nbEnum") if sensor is not None else None
-        return _whole(name, value, 0, (len(enum) if enum is not None else 0) - 1)
+        enum = slot_of(sensor, "nbEnum") if sensor is not None else None
+        return whole_number(name, value, 0, (len(enum) if enum is not None else 0) - 1)
     if param.kind == "option":
-        return _whole(name, value, param.low or 0, len(param.options) - 1)
+        return whole_number(name, value, param.low or 0, len(param.options) - 1)
     if param.kind == "number":
         return _check_number(param, value, sensor)
     if param.kind == "schedule":
@@ -374,7 +288,7 @@ def _check_number(param: Param, value: Any, sensor: ET.Element | None) -> float 
     low, high = param.low, param.high
     if param.absolute or param.rate:
         slots = ("nbMinVal", "nbMaxVal") if sensor is not None else ()
-        ends = [_value(_slot(sensor, s)) for s in slots]
+        ends = [value_of(slot_of(sensor, s)) for s in slots]
         if ends and all(isinstance(e, (int, float)) for e in ends):
             # A change can be as big as the whole range, but not be negative.
             low, high = ends if param.absolute else (0.0, ends[1] - ends[0])
@@ -394,25 +308,6 @@ def _same(a: Any, b: Any) -> bool:
     return bool(a == b)
 
 
-@dataclass
-class Plan:
-    """A change that was checked and is ready to be sent."""
-
-    title: str
-    varid: str
-    request: ET.Element
-    before: dict[str, Any]
-    wanted: dict[str, Any]
-    done: Callable[[Snapshot], bool]
-    secret: bool = False  # sets a password, which cannot be read back
-
-
-def _request(*parts: ET.Element) -> ET.Element:
-    root = ET.Element("variable-write", {"rollback-on-error": "yes"})
-    root.extend(parts)
-    return root
-
-
 def _variable(varid: str, class_name: str, struct: ET.Element) -> ET.Element:
     variable = ET.Element(
         "variable",
@@ -428,55 +323,36 @@ def _merge(varid: str, class_name: str, struct: ET.Element) -> ET.Element:
     return update
 
 
-def _metadata(name: str, value: ET.Element) -> ET.Element:
-    detail = ET.Element("metadata", slotid=name)
-    detail.append(value)
-    return detail
-
-
 def _rename(varid: str, label: str) -> ET.Element:
     add = ET.Element("meta-add", updateifexists="yes", varid=varid)
-    add.append(_metadata("nbLabel", _element("nls-string-val", label)))
+    add.append(detail_of("nbLabel", make("nls-string-val", label)))
     return add
 
 
-class ApplianceAlerting:
-    """Reads and changes the alerting of one unit. `lock` is the one that other
-    changes of the same unit use."""
+class ApplianceAlerting(Changes):
+    """Reads and changes the alerting of one unit."""
 
-    def __init__(
-        self,
-        client: Client,
-        store: Store,
-        lock: threading.Lock,
-        now_ms: Callable[[], int] = lambda: time.time_ns() // 1_000_000,
-        sleep: Callable[[float], None] = time.sleep,
-    ) -> None:
-        self._client, self._store, self._lock = client, store, lock
-        self._now, self._sleep = now_ms, sleep
+    CLASSES = CLASSES
 
     # ---- Reading ----
-
-    def _snapshot(self) -> Snapshot:
-        now, variables = self._client.classes(CLASSES)
-        return Snapshot(now, {v.get("varid", ""): v for v in variables})
 
     def read(self) -> dict[str, Any]:
         snap = self._snapshot()
         offset = snap.now - self._now()
         thresholds = _kinds(snap.of("nbSimpleThreshPolicyClass"), THRESHOLDS)
         actions = _kinds(snap.of("nbAlertActionClass"), ACTIONS)
-        pods = {v.get("varid"): _label(v) for v in snap.of("nbEnclosure")}
+        pods = {v.get("varid"): label_of(v) for v in snap.of("nbEnclosure")}
         return {
             "sensors": [
                 {
-                    "id": v.get("varid"), "label": _label(v),
-                    "pod": pods.get(_text(_slot(v, "nbEncID")), ""),
+                    "id": v.get("varid"), "label": label_of(v),
+                    "pod": pods.get(text_of(slot_of(v, "nbEncID")), ""),
                     "classes": v.get("classpath", "").split("/"),
-                    "unit": _text(_slot(v, "nbUnitsID")).removeprefix("nbUnits_"),
-                    "states": _value(_slot(v, "nbEnum")) or [],
-                    "low": _value(_slot(v, "nbMinVal")), "high": _value(_slot(v, "nbMaxVal")),
-                    "connected": _value(_slot(v, "nbSensorIsUnplugged")) is not True,
+                    "unit": text_of(slot_of(v, "nbUnitsID")).removeprefix("nbUnits_"),
+                    "states": value_of(slot_of(v, "nbEnum")) or [],
+                    "low": value_of(slot_of(v, "nbMinVal")),
+                    "high": value_of(slot_of(v, "nbMaxVal")),
+                    "connected": value_of(slot_of(v, "nbSensorIsUnplugged")) is not True,
                 }
                 for v in snap.of("nbSensor")
             ],
@@ -485,8 +361,8 @@ class ApplianceAlerting:
                 name: [
                     {
                         "id": v.get("varid"),
-                        "label": _text(_slot(v, "nbLabel"))
-                        or pods.get(_text(_slot(v, "nbEncID"))) or v.get("varid"),
+                        "label": text_of(slot_of(v, "nbLabel"))
+                        or pods.get(text_of(slot_of(v, "nbEncID"))) or v.get("varid"),
                     }
                     for v in snap.of(name)
                 ]
@@ -526,44 +402,44 @@ class ApplianceAlerting:
         return ""
 
     def _item(self, variable: ET.Element, kinds: dict[str, Kind], what: str) -> dict[str, Any]:
-        found = _fields(variable.find("struct-val"))
-        kind = kinds.get(_text(found.get("class")))
+        found = fields_of(variable.find("struct-val"))
+        kind = kinds.get(text_of(found.get("class")))
         settings = _settings(variable)
         item: dict[str, Any] = {
-            "id": variable.get("varid"), "label": _label(variable), "version": _version(variable),
+            "id": variable.get("varid"), "label": label_of(variable), "version": _version(variable),
             "kind": kind.id if kind else "", "kind_label": kind.label if kind else "Unknown kind",
             "problem": self._problem(variable, kind),
             "values": {
-                p.id: _shown(p.kind, _value(settings[p.id][1])) if p.id in settings else p.default
+                p.id: _shown(p.kind, value_of(settings[p.id][1])) if p.id in settings else p.default
                 for p in (kind.params.values() if kind else ())
                 if p.kind not in ("hidden", "secret")
             },
         }  # fmt: skip
         if what == "threshold":
-            item["sensor"] = _text(_fields(found.get("inp_0")).get("variable_id"))
+            item["sensor"] = text_of(fields_of(found.get("inp_0")).get("variable_id"))
         else:
             item.update(_extras(found))
         return item
 
     @staticmethod
     def _profile(variable: ET.Element, offset: int, now: int) -> dict[str, Any]:
-        found = _fields(variable.find("struct-val"))
-        until = _value(found.get("disableuntil")) or 0
+        found = fields_of(variable.find("struct-val"))
+        until = value_of(found.get("disableuntil")) or 0
         known = _sequences(found)
         problem = "" if _profile_known(variable) else ODD
         return {
-            "id": variable.get("varid"), "label": _label(variable), "version": _version(variable),
+            "id": variable.get("varid"), "label": label_of(variable), "version": _version(variable),
             "default": variable.get("varid") == DEFAULT_PROFILE, "problem": problem,
             # In real time, whatever the appliance's clock says
             "paused_until": until * 1000 - offset if until * 1000 > now else None,
-            "sequences": [{"key": k, **_sequence(_fields(s))} for k, s in known.items()],
+            "sequences": [{"key": k, **_sequence(fields_of(s))} for k, s in known.items()],
         }  # fmt: skip
 
     @staticmethod
     def _mail(snap: Snapshot) -> dict[str, Any]:
         variable = snap.variables.get("nbSMTP")
-        found = _fields(variable.find("struct-val")) if variable is not None else {}
-        servers = [_fields(found.get(name)) for name in ("mail_0", "mail_1")]
+        found = fields_of(variable.find("struct-val")) if variable is not None else {}
+        servers = [fields_of(found.get(name)) for name in ("mail_0", "mail_1")]
         need = {"hostname": "string-val", "port": "u32-val", "user": "string-val",
                 "usessl": "u32-val"}  # fmt: skip
         fits = all(s.get(k) is not None and s[k].tag == t for s in servers for k, t in need.items())
@@ -572,12 +448,12 @@ class ApplianceAlerting:
         return {
             "version": _version(variable),
             "values": {
-                "from": _text(found["from"]),
+                "from": text_of(found["from"]),
                 "servers": [
                     {
-                        "hostname": _text(s["hostname"]), "user": _text(s["user"]),
-                        "port": None if _text(s["port"]) in (NO_PORT, "-1") else _value(s["port"]),
-                        "usessl": _value(s["usessl"]),
+                        "hostname": text_of(s["hostname"]), "user": text_of(s["user"]),
+                        "port": value_of(s["port"]) if text_of(s["port"]) not in NO_PORTS else None,
+                        "usessl": value_of(s["usessl"]),
                     }
                     for s in servers
                 ],
@@ -619,7 +495,7 @@ class ApplianceAlerting:
             return self._client.test_email(address.strip())
         # Checked right before: it can be edited in the appliance at any time.
         variable = self._snapshot().get(body.get("id"), "nbAlertAction")
-        if _text(_fields(variable.find("struct-val")).get("class")) not in MESSAGES:
+        if text_of(fields_of(variable.find("struct-val")).get("class")) not in MESSAGES:
             raise ConfigRefused("Only actions that send a message can be tested here")
         return self._client.test_action(variable.get("varid", ""))
 
@@ -638,8 +514,8 @@ class ApplianceAlerting:
         )  # fmt: skip
         label, values = check_label(body.get("label")), body.get("values")
         variable = None if body.get("id") is None else self._current(snap, body, class_name)
-        found = _fields(variable.find("struct-val")) if variable is not None else {}
-        wanted_kind = _text(found.get("class")) if variable is not None else body.get("kind")
+        found = fields_of(variable.find("struct-val")) if variable is not None else {}
+        wanted_kind = text_of(found.get("class")) if variable is not None else body.get("kind")
         kind = kinds.get(wanted_kind) if isinstance(wanted_kind, str) else None
         if kind is None or not kind.usable:
             raise ConfigRefused("This kind can only be changed in Advanced View")
@@ -649,14 +525,14 @@ class ApplianceAlerting:
             raise ConfigRefused("the page sent an unknown field")
         sensor = None
         if threshold:
-            source = _text(_fields(found.get("inp_0")).get("variable_id"))
+            source = text_of(fields_of(found.get("inp_0")).get("variable_id"))
             sensor = snap.get(source or body.get("sensor"), "nbSensor")
             if kind.needs not in sensor.get("classpath", "").split("/"):
                 raise ConfigRefused("This kind of threshold does not fit this sensor")
 
         settings = _settings(variable) if variable is not None else {}
         old = {
-            p.id: _shown(p.kind, _value(settings[p.id][1])) if p.id in settings else p.default
+            p.id: _shown(p.kind, value_of(settings[p.id][1])) if p.id in settings else p.default
             for p in kind.params.values()
         }  # fmt: skip
         new = {}
@@ -688,60 +564,63 @@ class ApplianceAlerting:
         varid = variable.get("varid", "") if variable is not None else _new_id(what, snap)
         struct = ET.Element("struct-val")
         if variable is None:
-            _put(struct, "class", _element("varid-val", kind.id))
+            put(struct, "class", make("varid-val", kind.id))
             if sensor is not None:
                 source_struct = ET.Element("struct-val")
-                _put(source_struct, "id", _element("string-val", "input"))
-                _put(source_struct, "variable_id", _element("varid-val", sensor.get("varid")))
-                _put(struct, "inp_0", source_struct)
+                put(source_struct, "id", make("string-val", "input"))
+                put(source_struct, "variable_id", make("varid-val", sensor.get("varid")))
+                put(struct, "inp_0", source_struct)
             new = final  # written in full, as Advanced View does
         used = {name for name, _ in settings.values()}
         free = (f"parm_{n}" for n in range(1000) if f"parm_{n}" not in used)
         for key, value in new.items():
             inner = ET.Element("struct-val")
-            _put(inner, "id", _element("string-val", key))
-            _put(inner, "setting", _stored(kind.params[key], value))
-            _put(struct, settings[key][0] if key in settings else next(free), inner)
+            put(inner, "id", make("string-val", key))
+            put(inner, "setting", _stored(kind.params[key], value))
+            put(struct, settings[key][0] if key in settings else next(free), inner)
         for key, element in extras.items():
-            _put(struct, key, element)
+            put(struct, key, element)
 
-        renamed = variable is not None and label != _label(variable)
+        renamed = variable is not None and label != label_of(variable)
         if variable is None:
             made = _variable(varid, class_name, struct)
-            made.append(_metadata("nbLabel", _element("nls-string-val", label)))
+            made.append(detail_of("nbLabel", make("nls-string-val", label)))
             about = "nbPolicyBlockCls" if threshold else "nbAlertActionCls"
-            made.append(_metadata(about, _element("varid-val", kind.id)))
+            made.append(detail_of(about, make("varid-val", kind.id)))
             if sensor is not None:
-                made.append(_metadata("nbSensorID", _element("varid-val", sensor.get("varid"))))
+                made.append(detail_of("nbSensorID", make("varid-val", sensor.get("varid"))))
             add = ET.Element("variable-add")
             add.append(made)
-            request = _request(add)
+            request = request_of(add)
         else:
             parts = [_merge(varid, class_name, struct)] if len(struct) else []
-            request = _request(*parts, *([_rename(varid, label)] if renamed else []))
+            request = request_of(*parts, *([_rename(varid, label)] if renamed else []))
             if not len(request):
                 raise ConfigRefused("Nothing was changed")
 
         def done(after: Snapshot) -> bool:
             now = after.variables.get(varid)
-            if now is None or _label(now) != label:
+            if now is None or label_of(now) != label:
                 return False
-            have, top = _settings(now), _fields(now.find("struct-val"))
+            have, top = _settings(now), fields_of(now.find("struct-val"))
             return all(
-                k in have and _same(_shown(kind.params[k].kind, _value(have[k][1])), v)
+                k in have and _same(_shown(kind.params[k].kind, value_of(have[k][1])), v)
                 for k, v in new.items() if kind.params[k].kind != "secret"
-            ) and all(_value(top.get(k)) == _value(e) for k, e in extras.items())  # fmt: skip
+            ) and all(value_of(top.get(k)) == value_of(e) for k, e in extras.items())  # fmt: skip
 
         created = variable is None
         before, wanted = self._words(kind, old, new, created, snap, sensor)
         for key, name in EXTRAS.items():
             if key not in extras or (key in PICTURED and not kind.includes.get(f"can{key}")):
                 continue
-            tell = {"sched": _times, "sevlist": _severities}.get(key, _word)
-            before[name] = "" if created else tell(_value(found.get(key)))
-            wanted[name] = tell(_value(extras[key]))
+            tell = {"sched": times_in_words, "sevlist": _severities}.get(key, _word)
+            before[name] = "" if created else tell(value_of(found.get(key)))
+            wanted[name] = tell(value_of(extras[key]))
         if renamed or variable is None:
-            before["Name"], wanted["Name"] = _label(variable) if variable is not None else "", label
+            before["Name"], wanted["Name"] = (
+                label_of(variable) if variable is not None else "",
+                label,
+            )
         secret = any(kind.params[k].kind == "secret" and v != "" for k, v in new.items())
         return Plan(f"{what.capitalize()}: {label}", varid, request, before, wanted, done, secret)
 
@@ -791,7 +670,7 @@ class ApplianceAlerting:
             elif key not in tags or not kind.includes.get(f"can{key}"):
                 raise ConfigRefused("the page sent an unknown field")
             elif key == "incpix":
-                value = _whole("Pictures", value, 0, 500)
+                value = whole_number("Pictures", value, 0, 500)
             elif not isinstance(value, bool):
                 raise ConfigRefused("Graphs and maps: must be on or off")
             new[key] = value
@@ -800,17 +679,17 @@ class ApplianceAlerting:
                 "sevlist": ["warn", "err", "crit", "fail"], "sched": ALWAYS, "incpix": 10,
                 "incgraph": False, "incmap": False,
             }  # fmt: skip
-            made = {k: _element(tags[k], v) for k, v in {**base, **new}.items()}
+            made = {k: make(tags[k], v) for k, v in {**base, **new}.items()}
             return {
                 **made, "errtypes": ET.Element("varid-list-val"),
-                "incsnd": _element("bool-val", False),
-                "indefaultsched": _element("bool-val", False),
+                "incsnd": make("bool-val", False),
+                "indefaultsched": make("bool-val", False),
             }  # fmt: skip
         if any(k in found and found[k].tag != tags[k] for k in new):
             raise ConfigRefused(ODD)
         return {
-            k: _element(tags[k], v) for k, v in new.items()
-            if k not in found or _value(found[k]) != v
+            k: make(tags[k], v) for k, v in new.items()
+            if k not in found or value_of(found[k]) != v
         }  # fmt: skip
 
     def _plan_profile(self, snap: Snapshot, what: str, body: dict[str, Any]) -> Plan:
@@ -818,7 +697,7 @@ class ApplianceAlerting:
         variable = None if body.get("id") is None else self._current(snap, body, "nbAlertProfile")
         if not isinstance(wanted, list) or len(wanted) > MAX_SEQUENCES:
             raise ConfigRefused(f"Use at most {MAX_SEQUENCES} steps")
-        found = _fields(variable.find("struct-val")) if variable is not None else {}
+        found = fields_of(variable.find("struct-val")) if variable is not None else {}
         if variable is not None and not _profile_known(variable):
             raise ConfigRefused(ODD)
         have = _sequences(found)
@@ -830,9 +709,9 @@ class ApplianceAlerting:
         for given in wanted:
             base = have.get(given.get("key")) if isinstance(given, dict) else None
             checked.append((base, _check_sequence(given, base, actions)))
-        before = [_sequence(_fields(s)) for s in have.values()]
+        before = [_sequence(fields_of(s)) for s in have.values()]
         after = [values for _, values in checked]
-        if variable is not None and before == after and label == _label(variable):
+        if variable is not None and before == after and label == label_of(variable):
             raise ConfigRefused("Nothing was changed")
         # The whole profile is replaced, as Advanced View does, because a step
         # cannot be taken out of one. What we do not know is sent back as it was.
@@ -841,31 +720,31 @@ class ApplianceAlerting:
             if element.get("fieldid") not in have:
                 struct.append(copy.deepcopy(element))
         for number, (base, values) in enumerate(checked):
-            _put(struct, f"sched_{number}", _sequence_struct(base, values))
+            put(struct, f"sched_{number}", _sequence_struct(base, values))
         varid = variable.get("varid", "") if variable is not None else _new_id(what, snap)
         replaced = _variable(varid, "nbAlertProfile", struct)
         for detail in variable.findall("metadata") if variable is not None else ():
             if detail.get("slotid") != "nbLabel":
                 replaced.append(copy.deepcopy(detail))
-        replaced.append(_metadata("nbLabel", _element("nls-string-val", label)))
+        replaced.append(detail_of("nbLabel", make("nls-string-val", label)))
         add = ET.Element("variable-add", {} if variable is None else {"updateifexists": "yes"})
         add.append(replaced)
 
         def done(now: Snapshot) -> bool:
             seen = now.variables.get(varid)
-            if seen is None or _label(seen) != label:
+            if seen is None or label_of(seen) != label:
                 return False
-            steps = _sequences(_fields(seen.find("struct-val")))
-            return [_sequence(_fields(s)) for s in steps.values()] == after
+            steps = _sequences(fields_of(seen.find("struct-val")))
+            return [_sequence(fields_of(s)) for s in steps.values()] == after
 
-        names = {v.get("varid", ""): _label(v) for v in snap.of("nbAlertAction")}
+        names = {v.get("varid", ""): label_of(v) for v in snap.of("nbAlertAction")}
         said = {"Name": label, "Steps": _steps(after, names)}
         was = {"Name": "", "Steps": ""}
         if variable is not None:
-            was = {"Name": _label(variable), "Steps": _steps(before, names)}
+            was = {"Name": label_of(variable), "Steps": _steps(before, names)}
             same = [k for k in was if was[k] == said[k] and was != said]
             was, said = ({k: v for k, v in x.items() if k not in same} for x in (was, said))
-        return Plan(f"Alert profile: {label}", varid, _request(add), was, said, done)
+        return Plan(f"Alert profile: {label}", varid, request_of(add), was, said, done)
 
     def _plan_mail(self, snap: Snapshot, what: str, body: dict[str, Any]) -> Plan:
         variable = self._current(snap, {**body, "id": "nbSMTP"}, "nbSMTPSettings")
@@ -882,7 +761,7 @@ class ApplianceAlerting:
         struct, before, wanted = ET.Element("struct-val"), {}, {}
         target = {"from": sender.strip(), "servers": []}
         if target["from"] != old["from"]:
-            _put(struct, "from", _element("string-val", target["from"]))
+            put(struct, "from", make("string-val", target["from"]))
             before["From"], wanted["From"] = old["from"], target["from"]
         secret = False
         for number, (was, given) in enumerate(zip(old["servers"], servers)):
@@ -894,48 +773,49 @@ class ApplianceAlerting:
                 if server[key] == was[key]:
                     continue
                 stored = NO_PORT if server[key] is None else server[key]
-                _put(inner, key, _element(tag, stored))
+                put(inner, key, make(tag, stored))
                 name = f"{title}, {'encryption' if key == 'usessl' else key}"
                 before[name], wanted[name] = _word(was[key]), _word(server[key])
             if password or (was["user"] and not server["user"]):
-                _put(inner, "password", _element("password-val", password))
+                put(inner, "password", make("password-val", password))
                 name = f"{title}, password"
                 before[name], wanted[name] = "(hidden)", "(new, hidden)" if password else "(none)"
                 secret = secret or bool(password)
             if len(inner):
-                _put(struct, f"mail_{number}", inner)
+                put(struct, f"mail_{number}", inner)
         if not len(struct):
             raise ConfigRefused("Nothing was changed")
         varid = variable.get("varid", "")
         return Plan(
-            "Mail server", varid, _request(_merge(varid, "nbSMTPSettings", struct)), before, wanted,
+            "Mail server", varid, request_of(_merge(varid, "nbSMTPSettings", struct)),
+            before, wanted,
             lambda after: self._mail(after).get("values") == target, secret,
         )  # fmt: skip
 
     def _plan_pause(self, snap: Snapshot, body: dict[str, Any]) -> Plan:
         variable = self._current(snap, body, "nbAlertProfile")
-        minutes = _whole("Minutes", body.get("minutes"), 0, MAX_PAUSE_MINUTES)
+        minutes = whole_number("Minutes", body.get("minutes"), 0, MAX_PAUSE_MINUTES)
         if not _profile_known(variable):
             raise ConfigRefused(ODD)
         # By the appliance's own clock, which can be wrong
         until = snap.now // 1000 + minutes * 60 if minutes else 0
-        old = _value(_fields(variable.find("struct-val")).get("disableuntil")) or 0
+        old = value_of(fields_of(variable.find("struct-val")).get("disableuntil")) or 0
         if not until and not old:
             raise ConfigRefused("It is not paused")
         struct = ET.Element("struct-val")
-        _put(struct, "disableuntil", _element("utc-val", until))
+        put(struct, "disableuntil", make("utc-val", until))
         varid = variable.get("varid", "")
 
         def done(after: Snapshot) -> bool:
             now = after.variables.get(varid)
-            found = _fields(now.find("struct-val")) if now is not None else {}
-            return (_value(found.get("disableuntil")) or 0) == until
+            found = fields_of(now.find("struct-val")) if now is not None else {}
+            return (value_of(found.get("disableuntil")) or 0) == until
 
         was = "yes" if old * 1000 > snap.now else "no"
         said = f"for {minutes} minutes" if minutes else "no"
         return Plan(
-            f"Alert profile: {_label(variable)}", varid,
-            _request(_merge(varid, "nbAlertProfile", struct)), {"Paused": was}, {"Paused": said},
+            f"Alert profile: {label_of(variable)}", varid,
+            request_of(_merge(varid, "nbAlertProfile", struct)), {"Paused": was}, {"Paused": said},
             done,
         )  # fmt: skip
 
@@ -947,7 +827,7 @@ class ApplianceAlerting:
         if not isinstance(what, str) or what not in names:
             raise ConfigRefused("unknown setting")
         variable = self._current(snap, body, names[what])
-        varid, label = variable.get("varid", ""), _label(variable)
+        varid, label = variable.get("varid", ""), label_of(variable)
         if varid == DEFAULT_PROFILE:
             raise ConfigRefused("The default profile is always needed. It can be changed instead")
         users = self._client.users_of(varid)
@@ -956,54 +836,9 @@ class ApplianceAlerting:
             raise ConfigRefused(f"{label} is still used by: {shown}")
         return Plan(
             f"{what.capitalize()}: {label}", varid,
-            _request(ET.Element("variable-delete", varid=varid)),
+            request_of(ET.Element("variable-delete", varid=varid)),
             {"Deleted": ""}, {"Deleted": label}, lambda after: varid not in after.variables,
         )  # fmt: skip
-
-    def _change(self, plan: Callable[[Snapshot], Plan]) -> dict[str, Any]:
-        if not self._lock.acquire(blocking=False):
-            raise Stale("Another change is still being saved. Try again in a moment.")
-        try:
-            return self._send(plan(self._snapshot()))
-        finally:
-            self._lock.release()
-
-    def _send(self, plan: Plan) -> dict[str, Any]:
-        # Logged first, like the other settings, so nothing is changed unlogged.
-        number = self._store.begin_config_change(
-            self._now(), plan.title, json.dumps(plan.before), json.dumps(plan.wanted)
-        )
-        outcome = "unknown"
-        try:
-            answer = self._client.write(ET.tostring(plan.request, encoding="unicode"))
-            if not accepted(answer, plan.varid):
-                outcome = "rejected"
-            elif not self._confirmed(plan):
-                outcome = "not confirmed"
-            else:
-                outcome = "password not checked" if plan.secret else "confirmed"
-        except OutcomeUnknown as exc:
-            log.warning("change of %s: %s", plan.varid, exc)
-        except ApplianceError:
-            outcome = "not sent"
-            raise
-        finally:
-            try:
-                self._store.end_config_change(number, outcome, None)
-            except Exception:
-                log.exception("could not log the outcome of change %d", number)
-        log.info("NetBotz alerting %s changed: %s", plan.varid, outcome)
-        return {"outcome": outcome, "id": plan.varid}
-
-    def _confirmed(self, plan: Plan) -> bool:
-        for _ in range(CONFIRM_SECONDS // 2):
-            self._sleep(2)
-            try:
-                if plan.done(self._snapshot()):
-                    return True
-            except ApplianceError:
-                continue  # it may be busy applying the change
-        return False
 
 
 def _new_id(what: str, snap: Snapshot) -> str:
@@ -1015,7 +850,7 @@ def _new_id(what: str, snap: Snapshot) -> str:
 
 def _extras(found: dict[str, ET.Element]) -> dict[str, Any]:
     keys = ("sevlist", "sched", "incpix", "incgraph", "incmap")
-    return {"extras": {k: _value(found[k]) for k in keys if k in found}}
+    return {"extras": {k: value_of(found[k]) for k in keys if k in found}}
 
 
 # ---- Alert profiles: each has steps, called alert sequences in Advanced View ----
@@ -1033,39 +868,39 @@ STORED = {
 
 
 def _sequences(found: dict[str, ET.Element]) -> dict[str, ET.Element]:
-    return {k: v for k, v in sorted(found.items(), key=_order) if k.startswith("sched_")}
+    return {k: v for k, v in sorted(found.items(), key=in_order) if k.startswith("sched_")}
 
 
 def _profile_known(variable: ET.Element) -> bool:
     struct = variable.find("struct-val")
-    found = _fields(struct)
+    found = fields_of(struct)
     if struct is None or len(found) != len(struct):
         return False
     if "disableuntil" in found and found["disableuntil"].tag != "utc-val":
         return False
     for sequence in _sequences(found).values():
-        inner = _fields(sequence)
+        inner = fields_of(sequence)
         for key, name in STORED.items():
             element = inner.get(name)
             if element is None and key in ("maps", "graphs", "pictures"):
                 continue
             if element is None or element.tag != SEQUENCE[key] or len(inner) != len(sequence):
                 return False
-            if key in ("maps", "graphs", "pictures") and _value(element) not in (0, 1, 2):
+            if key in ("maps", "graphs", "pictures") and value_of(element) not in (0, 1, 2):
                 return False
     return True
 
 
 def _sequence(inner: dict[str, ET.Element]) -> dict[str, Any]:
     """One step. What to include is 0 if the action asks for it, 1 always, 2 never."""
-    found = {key: _value(inner.get(name)) for key, name in STORED.items()}
+    found = {key: value_of(inner.get(name)) for key, name in STORED.items()}
     return {**found, **{k: found[k] or 0 for k in ("pictures", "graphs", "maps")}}
 
 
 def _check_sequence(given: Any, base: ET.Element | None, actions: set[str]) -> dict[str, Any]:
     if not isinstance(given, dict) or not SEQUENCE.keys() <= given.keys():
         raise ConfigRefused("the page sent an incomplete form")
-    old = _sequence(_fields(base)) if base is not None else {}
+    old = _sequence(fields_of(base)) if base is not None else {}
     listed = given["actions"]
     known = actions | set(old.get("actions") or [])
     if not isinstance(listed, list) or not set(map(str, listed)) <= known:
@@ -1073,7 +908,7 @@ def _check_sequence(given: Any, base: ET.Element | None, actions: set[str]) -> d
 
     def whole(key: str, label: str, low: int, high: int) -> int:
         kept = key in old and given[key] == old[key] and type(given[key]) is int
-        return old[key] if kept else _whole(label, given[key], low, high)
+        return old[key] if kept else whole_number(label, given[key], low, high)
 
     return {
         "label": check_label(given["label"]),
@@ -1089,17 +924,17 @@ def _check_sequence(given: Any, base: ET.Element | None, actions: set[str]) -> d
 
 
 def _sequence_struct(base: ET.Element | None, values: dict[str, Any]) -> ET.Element:
-    struct, old = ET.Element("struct-val"), _fields(base)
+    struct, old = ET.Element("struct-val"), fields_of(base)
     for name, element in old.items():
         if name not in STORED.values():
-            _put(struct, name, copy.deepcopy(element))
+            put(struct, name, copy.deepcopy(element))
     for key, name in STORED.items():
-        if name in old and _value(old[name]) == values[key]:
-            _put(struct, name, copy.deepcopy(old[name]))  # with its translations
+        if name in old and value_of(old[name]) == values[key]:
+            put(struct, name, copy.deepcopy(old[name]))  # with its translations
         else:
-            _put(struct, name, _element(SEQUENCE[key], values[key]))
+            put(struct, name, make(SEQUENCE[key], values[key]))
     if "isdefault" not in old:
-        _put(struct, "isdefault", _element("bool-val", False))
+        put(struct, "isdefault", make("bool-val", False))
     return struct
 
 
@@ -1111,7 +946,7 @@ def _steps(sequences: list[dict[str, Any]], names: dict[str, str]) -> str:
         again = f", then every {s['interval']} s {again}" if s["repeats"] else ", once"
         said.append(
             f"{s['label']}: {does}, after {s['start']} s{again}"
-            + ("" if s["schedule"] == ALWAYS else f", {_times(s['schedule'])}")
+            + ("" if s["schedule"] == ALWAYS else f", {times_in_words(s['schedule'])}")
             + "".join(
                 f", {name} {('if asked for', 'always', 'never')[s[name]]}"
                 for name in ("pictures", "graphs", "maps")
@@ -1128,12 +963,12 @@ def _check_server(title: str, given: Any) -> tuple[dict[str, Any], str]:
     user = str(check(Field("user", f"{title}, user", "text"), given["user"]))
     port, password = given["port"], given["password"]
     if port is not None or host:
-        port = _whole(f"{title}, port", port, 1, 65535)
+        port = whole_number(f"{title}, port", port, 1, 65535)
     if not isinstance(password, str) or len(password) > 200 or not password.isprintable():
         raise ConfigRefused(f"{title}, password: use at most 200 characters on one line")
     if password and not user:
         raise ConfigRefused(f"{title}: a password needs a user name")
-    usessl = _whole(f"{title}, encryption", given["usessl"], 0, len(ENCRYPTION) - 1)
+    usessl = whole_number(f"{title}, encryption", given["usessl"], 0, len(ENCRYPTION) - 1)
     return {"hostname": host, "user": user, "port": port, "usessl": usessl}, password
 
 
@@ -1148,45 +983,25 @@ def _word(
         return "On" if value else "Off"
     kind = param.kind if param else ""
     if kind == "schedule":
-        return _times(value)
+        return times_in_words(value)
     if kind in ("choice", "choices") and snap:
         listed = value if isinstance(value, list) else [value]
-        return ", ".join(_label(snap.variables[v]) if v in snap.variables else v for v in listed)
+        return ", ".join(label_of(snap.variables[v]) if v in snap.variables else v for v in listed)
     if isinstance(value, list):
         return ", ".join(map(str, value))
     if param and kind in ("option", "state") and isinstance(value, int):
-        names = param.options if kind == "option" else _value(_slot(sensor, "nbEnum"))
+        names = param.options if kind == "option" else value_of(slot_of(sensor, "nbEnum"))
         return names[value] if names and 0 <= value < len(names) else str(value)
     if isinstance(value, (int, float)) and param and kind == "number":
         unit = param.unit
         if (param.absolute or param.rate) and sensor is not None:
-            unit = _text(_slot(sensor, "nbUnitsID")).removeprefix("nbUnits_")
+            unit = text_of(slot_of(sensor, "nbUnitsID")).removeprefix("nbUnits_")
         # The page turns these two into °F for those who prefer it.
         change = param.rate or unit == "DiffDegC"
         known = {"DegC": " °C", "DiffDegC": " °C", "PctRH": " %", "sec": " s"}
         text = f"{value:.4f}".rstrip("0").rstrip(".") + known.get(unit, f" {unit}".rstrip())
         return text + (" difference" if change and "°C" in text else "")
     return "" if value is None else str(value)
-
-
-def _times(schedule: Any) -> str:
-    """Such as "off Sun 0:00 to 6:30, Mon 22:00 to 24:00"."""
-    off = []
-    for day, text in zip(("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"), str(schedule).split()):
-        hours = [int(x, 16) for x in text] if len(text) == 24 else [0] * 24
-        quarters = [hours[q // 4] >> q % 4 & 1 for q in range(96)] + [0]
-        start = None
-        for q, is_off in enumerate(quarters):
-            if is_off and start is None:
-                start = q
-            elif not is_off and start is not None:
-                off.append(f"{day} {_clock(start)} to {_clock(q)}")
-                start = None
-    return f"off {', '.join(off)}" if off else "always"
-
-
-def _clock(quarter: int) -> str:
-    return f"{quarter // 4}:{quarter % 4 * 15:02d}"
 
 
 def _severities(value: Any) -> str:

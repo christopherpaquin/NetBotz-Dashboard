@@ -69,3 +69,7 @@ See [How to query a NetBotz](appliance-api.md).
   new password is reported as not checked.
 - Every setting on the page has an explanation in `static/help.js`. A test fails if one
   is missing.
+- A change of a port is tied to the sensor and thresholds that it deletes. If any of
+  them changes after the page showed them, the change is refused.
+- Alert pictures that do not fit in the appliance's memory are refused here, as
+  Advanced View does.

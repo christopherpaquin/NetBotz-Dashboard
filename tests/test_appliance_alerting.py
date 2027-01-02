@@ -9,7 +9,8 @@ import pytest
 from alerting_unit import WORLD, AlertingUnit
 from test_units import two  # noqa: F401 (a fixture)
 
-from netbotz_dashboard.appliance_alerting import ALWAYS, FOREVER, ApplianceAlerting
+from netbotz_dashboard.appliance_alerting import FOREVER, ApplianceAlerting
+from netbotz_dashboard.appliance_change import ALWAYS
 from netbotz_dashboard.appliance_config import ConfigRefused, Stale
 from netbotz_dashboard.client import ApplianceError, Client
 from netbotz_dashboard.store import Store

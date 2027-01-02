@@ -179,7 +179,7 @@ class AlertingUnit:
             element = ET.fromstring(text) if isinstance(text, str) else text
             self.variables[element.get("varid")] = element
         self.now, self.mode = now, "ok"
-        self.writes, self.tests, self.secrets = [], [], []
+        self.writes, self.tests, self.secrets, self.jpeg = [], [], [], b""
         unit = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -194,6 +194,8 @@ class AlertingUnit:
 
             def do_GET(self):
                 path = urllib.parse.unquote(self.path)
+                if path.startswith("/images/") and unit.jpeg:
+                    return self.answer(unit.jpeg)
                 if "QUERY=" not in path:
                     unit.tests.append(path)
                     return self.answer(b"OK")
@@ -249,12 +251,40 @@ class AlertingUnit:
                     if old is not None:
                         have.remove(old)
                     have.append(copy.deepcopy(detail))
+                self.plug(varid, part)
+            elif part.tag == "meta-delete" and have is not None:
+                old = have.find(f"metadata[@slotid='{part.get('slotid')}']")
+                if old is None or part.get("type") != "struct":
+                    return self.results([(varid, "does-not-exist")])
+                have.remove(old)
+                self.plug(varid, part)
             elif part.tag == "variable-delete" and have is not None:
                 del self.variables[varid]
             else:
                 return self.results([(varid, "general-error")])
             done.append((varid, "success"))
         return self.results(done)
+
+    def plug(self, port, part):
+        """A new definition of a port deletes the sensor that was in it, along with
+        its thresholds, and makes a new one."""
+        slots = [part.get("slotid"), *(d.get("slotid") for d in part)]
+        if "nbDINSensorDef" not in slots:
+            return
+        gone = {
+            k for k, v in self.variables.items()
+            if (e := v.find("metadata[@slotid='nbPortID']/*")) is not None and e.text == port
+        }  # fmt: skip
+        gone |= {
+            k for k, v in self.variables.items()
+            if (e := v.find("metadata[@slotid='nbSensorID']/*")) is not None and e.text in gone
+        }  # fmt: skip
+        for varid in gone:
+            del self.variables[varid]
+        if part.tag == "meta-add":
+            text = variable(f"{port}_new", "/nbSensor/nbStateSensor", u32(0), nbPortID=ref(port),
+                            nbLabel=nls("New sensor"), nbHistoryTime=u32(28800))  # fmt: skip
+            self.variables[f"{port}_new"] = ET.fromstring(text)
 
     def hide(self, part):
         for element in part.iter("password-val"):

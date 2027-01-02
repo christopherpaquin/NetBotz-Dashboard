@@ -184,7 +184,8 @@ the NetBotz, which used to need the old Java program.
 | SNMP: on or off, communities, and port | ✅ Can be changed. ⚠️ The NetBotz then restarts itself |
 | Network address | 👁️ Shown only. A mistake could cut the NetBotz off |
 | Its own thresholds, alert actions, alert profiles, and mail server | ✅ Can be changed, under **Alerting** |
-| Users, reports, camera settings, and everything else | ❌ Use Advanced View |
+| Pods, sensors, cameras, motion areas, ports, and the built-in beeper | ✅ Can be changed, under **Devices** |
+| Users, reports, and everything else | ❌ Use Advanced View |
 
 Before saving, you see the old and new values. Afterwards the dashboard checks
 that the NetBotz really has them, and it keeps a list of all changes made here.
@@ -218,6 +219,29 @@ then **Alerting**:
 - A new password cannot be read back, so the page says that it was not checked.
 - Only in Advanced View: actions that turn off servers or rack power, rack access
   thresholds, and the option to add new actions to a profile automatically.
+
+### Pods, sensors, cameras, and ports
+
+Under **Configure**, then **Devices**:
+
+| Part | What you can change |
+| --- | --- |
+| **Cameras** | Motion sensitivity, areas to ignore, brightness, lighting, which pictures are taken on an alert, and limits for live viewers |
+| **Ports** | Which sensor or output is plugged in |
+| **Sensors** | Name, and how long the NetBotz keeps its history |
+| **Pods** | Name, what happens when one is unplugged, and the sounds of the built-in beeper |
+
+- To ignore motion in a part of the picture, draw over it. Start on a red square to
+  clear it again.
+- **To add a sensor to a port**, plug it in, and then choose its type under **Ports**.
+  It shows up by itself after that.
+- ⚠️ Changing what is in a port deletes the old sensor and its thresholds. The page
+  lists them, and asks first.
+- ⚠️ We tried names and camera settings on a real unit. Ports, the beeper, and turning a
+  camera off are tested with a simulated one only.
+- A new name restarts a camera pod, so its picture can be gone for a few seconds.
+- Only in Advanced View: sensor types of your own, and everything that needs an extra
+  licence, such as recording sound.
 
 ### Who can change this
 

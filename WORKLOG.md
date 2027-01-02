@@ -71,3 +71,9 @@
 **Decision:** Forms are built from the descriptions the appliance publishes, not written by hand. Actions that cut power stay in Advanced View. The stored codes, such as the bits of a schedule, were learned by watching Advanced View through a filter that blocked everything it tried to save.
 **Why:** The goal is to do without the Java app. The help of Advanced View says that a start time is in minutes, but it is stored and shown in seconds, so guessing would have gone wrong.
 **Progress:** Next: sensor and camera settings, then reports, then administration. No mail server exists here, so delivery of a message is not proven.
+
+## 2027-01-02 00:57
+**Task:** Edit pods, sensors, cameras, the motion mask, and ports.
+**Decision:** The shared part of all changes moved to appliance_change.py. Ports offer only sensor types that fit, and replacing a sensor needs a confirmation that names what is deleted. Turning a camera off, ports, and the beeper were not tried on the real unit.
+**Why:** A new sensor without a cable could set off the siren of the pod, and it was night. The mask is stored column by column and the delay in milliseconds, which Advanced View showed through the blocking filter.
+**Progress:** Next: periodic reports and history export, then administration.

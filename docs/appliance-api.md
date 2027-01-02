@@ -248,6 +248,45 @@ appliance. Pods, for example, name a profile for when they are unplugged.
 
 ---
 
+## 📦 Devices
+
+The settings of pods, sensors, cameras, and ports are details, changed with
+[`meta-add`](#️-changing-settings). Each can be sent alone.
+
+| Of | Detail | Value |
+| --- | --- | --- |
+| Anything | `nbLabel` | Name |
+| `nbEnclosure` | `nbEncUnplugSev`, `nbEncUnplugProfile` | Severity `0` to `4`, and alert profile, if unplugged |
+| Sensor pods | `nbErrorStatusAlarmCfg` | The beeper: sound for `severity_0` to `severity_4`. `nbErrorStatusAlarmOpts` lists the sounds |
+| Sensor pods | `nbErrorStatusAlarmTest` | ⚠️ Writing a number plays that sound at once |
+| `nbSensor` | `nbHistoryTime` | Seconds of history, up to `nbMaxHistoryTime` |
+| `nbSensor` | `nbSensorPlugged` | Report if unplugged |
+| `nbDINPort` | `nbDINSensorDef` | What is plugged in |
+| `nbRelayOutPort` | `nbRelayOutDef` | What is connected to an output |
+| `nbCamera` | `nbCameraMotionCfg` | Motion |
+| `nbCamera` | `nbCameraCaptureDef` | Pictures for alerts |
+| `nbCamera` | `nbGammaCorrection` | Gamma less 1, times 100. `80` is 1.8 |
+| `nbCamera` | `nbCameraBalancePresetIndex` | `0` automatic, `1` own colors, and from `2` the entries of `nbCameraBalancePresets`. Send the red and blue of an entry with it |
+
+**Ports**: `nbDINSensorDef` is a copy of the chosen `nbDINSensorType`, and
+`nbRelayOutDef` of the chosen `nbRelayOutType`, with its ID added as `typeid`. To
+empty a port, use `meta-delete` with `type="struct"`. ⚠️ Either way, the unit deletes
+the sensor that was there, along with its thresholds.
+
+**The motion mask** is `motionmask`, in hexadecimal. The picture has 40 columns and
+30 rows of squares, and a bit that is set means ignored. Squares are counted down the
+first column, then the second: bit number = column × 30 + row. Bit 0 is the lowest
+bit of the first byte. `sensitivity` and `motionsize` go from `1` to `15`, and `1` is
+the most sensitive.
+
+**Alert pictures**: `duration` and `pre_event_duration` are in seconds, but `delay`
+and `interval` in milliseconds. `num_pre_pix` and `num_pix` must fit to them, and
+`num_pix` counts the early ones too. `pan_x` and `pan_y` are measured from the
+middle, in steps of 16. Advanced View refuses more than the limits in
+`nbCaptureLimits`, going by the sizes in `nbCameraQualModeInfo`.
+
+---
+
 ## 📡 SNMP
 
 Our unit answers SNMP v1 but not v2c.

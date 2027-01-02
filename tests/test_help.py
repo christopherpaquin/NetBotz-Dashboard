@@ -5,6 +5,7 @@ from pathlib import Path
 
 from netbotz_dashboard.appliance_alerting import ACTIONS, EXTRAS, THRESHOLDS
 from netbotz_dashboard.appliance_config import SECTIONS
+from netbotz_dashboard.appliance_devices import WORDS
 
 STATIC = Path(__file__).parent.parent / "netbotz_dashboard" / "static"
 HELP = dict(re.findall(r'^  "([^"]+)": "([^"]*)"', (STATIC / "help.js").read_text(), re.M))
@@ -28,6 +29,7 @@ def test_everything_is_explained():
     wanted |= {f"action.{name}" for name in EXTRAS}
     wanted |= {f"config.{n}.{f.key}" for n, s in SECTIONS.items() for f in s.fields}
     wanted |= set(re.findall(r'data-help="([^"]+)"', (STATIC / "index.html").read_text()))
+    wanted |= {f"device.{name}" for name in (*WORDS, "alarms")}
     groups = "threshold|action|profile|step|mail|edit|messages"
     for name in ("alerting.js", "app.js"):
         wanted |= set(re.findall(rf'"((?:{groups})\.[a-z_]+)"', (STATIC / name).read_text()))

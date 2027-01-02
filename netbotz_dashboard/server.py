@@ -26,6 +26,7 @@ from typing import Any
 from .alerts import DeliveryError, Sender
 from .appliance_alerting import ApplianceAlerting
 from .appliance_config import ApplianceConfig, ConfigRefused, Stale
+from .appliance_devices import ApplianceDevices
 from .client import ApplianceError, Client
 from .collector import Collector
 from .config import OVERVIEW, Config, Device
@@ -39,6 +40,7 @@ ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/help.js": ("help.js", "text/javascript; charset=utf-8"),
+    "/devices.js": ("devices.js", "text/javascript; charset=utf-8"),
     "/alerting.js": ("alerting.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
@@ -83,6 +85,7 @@ class App:
             client, store, self._snmp_works, self.snmp.expect, self._snmp_done
         )
         self.alerting = ApplianceAlerting(client, store, self.appliance.lock)
+        self.devices = ApplianceDevices(client, store, self.appliance.lock)
         if self.snmp.community:
             collector.use_network(self._network())
         self._test_lock = threading.Lock()
@@ -344,6 +347,9 @@ class Handler(BaseHTTPRequestHandler):
                 "/api/alerting/delete": self._alerting("delete"),
                 "/api/alerting/pause": self._alerting("pause"),
                 "/api/alerting/test": self._alerting("test"),
+                "/api/devices/read": self._read_devices,
+                "/api/devices/save": self._devices("save"),
+                "/api/devices/test": self._devices("test_alarm"),
             }
         )
 
@@ -440,6 +446,13 @@ class Handler(BaseHTTPRequestHandler):
         return lambda app, body: self._configure(
             lambda: getattr(app.alerting, action)(body) or {"ok": True}
         )
+
+    def _read_devices(self, app: App, body: dict[str, Any]) -> None:
+        if self._config_allowed():
+            self._json(app.devices.read())
+
+    def _devices(self, action: str) -> Callable[[Any, dict[str, Any]], None]:
+        return lambda app, body: self._configure(lambda: getattr(app.devices, action)(body))
 
     def _save_config(self, app: App, body: dict[str, Any]) -> None:
         self._configure(

@@ -98,15 +98,21 @@ async function loadAlerting(message) {
 }
 function configTabs(now) {
   const tab = (id, text, open) => el("button", { type: "button", ariaPressed: String(id === now), onclick: () => { $("config-body").replaceChildren(configTabs(id), el("p", {}, "Reading the settings…")); open(); } }, text);
-  return el("div", { className: "row tabs" }, tab("settings", "Settings", () => loadConfig()), tab("alerts", "Alerting", () => loadAlerting()));
+  return el("div", { className: "row tabs" }, tab("settings", "Settings", () => loadConfig()), tab("alerts", "Alerting", () => loadAlerting()), tab("devices", "Devices", () => loadDevices()));
 }
 // The result line may be out of sight on a long page.
 const tell = (say, text) => { say.textContent = text; say.scrollIntoView({ block: "center" }); };
 const sayOutcome = (r) => OUTCOMES[r.outcome] || r.outcome;
 // Sends a change, and then shows the list again with what came of it.
-async function sendChange(action, body, say, buttons = []) {
+// The alerting and the devices tab work alike: where to send a change, how to read
+// everything again, and how to go back to the list.
+const AREAS = {
+  alerting: { path: "api/alerting/", load: (message) => loadAlerting(message), show: () => showAlerting() },
+  devices: { path: "api/devices/", load: (message) => loadDevices(message), show: () => showDevices() },
+};
+async function sendChange(action, body, say, buttons = [], area = AREAS.alerting) {
   buttons.forEach((b) => { b.disabled = true; }); tell(say, "Saving and checking. This can take ten seconds…");
-  try { const r = await post(`api/alerting/${action}`, body); await loadAlerting(sayOutcome(r)); }
+  try { const r = await post(area.path + action, body); await area.load(sayOutcome(r)); }
   catch (x) {
     buttons.forEach((b) => { b.disabled = false; });
     tell(say, x.code ? `Not saved: ${x.message}` : "The dashboard did not answer, so we do not know whether it was saved. Close this, and open it again to check.");
@@ -117,13 +123,13 @@ async function sendChange(action, body, say, buttons = []) {
 const inUnits = (text) => String(text).replace(/^(-?[\d.]+) °C( difference)?$/, (all, v, difference) => (shown.display.temperature === "F" ? `${+(v * 9 / 5 + (difference ? 0 : 32)).toFixed(2)}°F` : `${v}°C`));
 
 // Shows what would change in place of the form, which Back brings back as it was.
-async function reviewSave(body, host, say, buttons) {
+async function reviewSave(body, host, say, buttons, area = AREAS.alerting) {
   buttons.forEach((b) => { b.disabled = true; }); tell(say, "Checking…");
   try {
-    const plan = await post("api/alerting/save", { ...body, preview: true }), form = [...host.childNodes], result = el("p", { className: "say", role: "status" });
+    const plan = await post(`${area.path}save`, { ...body, preview: true }), form = [...host.childNodes], result = el("p", { className: "say", role: "status" });
     say.textContent = "";
     const back = button("Back", () => host.replaceChildren(...form));
-    const save = button("Save to the NetBotz", () => sendChange("save", body, result, [save, back]), "primary");
+    const save = button("Save to the NetBotz", () => sendChange("save", body, result, [save, back], area), "primary");
     host.replaceChildren(el("p", {}, "These settings will change:"), el("table", {}, el("tbody", {}, ...Object.keys(plan.wanted).map((k) => el("tr", {}, el("td", {}, k), el("td", { className: "old" }, inUnits(plan.before[k] || "")), el("td", {}, inUnits(plan.wanted[k] || "(empty)")))))),
       el("div", { className: "row" }, save, back), result);
     $("config").scrollTop = 0; host.scrollIntoView({ block: "nearest" });
@@ -186,16 +192,16 @@ function showAlerting(message) {
 }
 
 // A page of its own inside the dialog, with Save, Back, and maybe Delete.
-function editor(title, parts, item, what, collect) {
+function editor(title, parts, item, what, collect, area = AREAS.alerting) {
   const say = el("p", { className: "say", role: "alert" }), buttons = [];
   const save = button("Review changes", () => {
     let body;
     try { body = collect(); } catch (x) { tell(say, x.message); return; }
     if (!body) { tell(say, "Nothing was changed."); return; }
-    reviewSave({ what, ...(item ? { id: item.id, version: item.version } : { id: null }), ...body }, $("config-body"), say, buttons);
+    reviewSave({ what, ...(item ? { id: item.id, version: item.version } : { id: null }), ...body }, $("config-body"), say, buttons, area);
   }, "primary");
-  buttons.push(save, button("Back", () => showAlerting()));
-  if (item && !item.default) buttons.push(button("Delete", () => { if (confirm(`Delete “${item.label}” from the NetBotz?`)) sendChange("delete", { what, id: item.id, version: item.version }, say, buttons); }, "danger"));
+  buttons.push(save, button("Back", () => area.show()));
+  if (item && !item.default && area === AREAS.alerting) buttons.push(button("Delete", () => { if (confirm(`Delete “${item.label}” from the NetBotz?`)) sendChange("delete", { what, id: item.id, version: item.version }, say, buttons); }, "danger"));
   $("config-body").replaceChildren(el("h3", {}, title), ...parts, el("div", { className: "row" }, ...buttons), say);
   $("config").scrollTop = 0;
 }

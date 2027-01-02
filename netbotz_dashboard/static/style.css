@@ -167,3 +167,6 @@ header .name small, header .name #health, header label { color:inherit; opacity:
 #settings-form label > .help, #settings-form div > .help { margin-right:auto; } th { white-space:nowrap; }
 #config .native .row { align-items:center; }
 .size-help { position:absolute; top:14px; right:calc(56px + 7em); z-index:3; } @media (max-width:699px) { .size-help { display:none; } } .phone-bar { align-items:center; } .phone-bar .help { flex:none; }
+.mask { margin-top:12px; } .mask .picture { position:relative; aspect-ratio:4/3; background:#000; border-radius:6px; overflow:hidden; } .mask img, .mask canvas { position:absolute; inset:0; width:100%; height:100%; margin:0; }
+.mask img:not([src]) { display:none; } .mask canvas { cursor:crosshair; touch-action:none; } #config input[type=range] { accent-color:var(--series); }
+#config .field select:has(+ button) { margin-left:auto; }
