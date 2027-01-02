@@ -17,16 +17,16 @@
   <div class="name"><h1><span id="title">NetBotz</span> <small id="model"></small></h1>
   <p id="health" role="status">Connecting…</p></div>
   <div class="row">
-    <label id="hours-label">Show <select id="hours">
+    <label id="hours-label" data-help="edit.hours">Show <select id="hours">
       <option value="1">last hour</option><option value="8">last 8 hours</option>
       <option value="24" selected>last 24 hours</option><option value="168">last 7 days</option>
       <option value="720">last 30 days</option><option value="8760">last year</option>
     </select></label>
-    <button id="edit">Edit</button>
-    <button id="config-open" title="Configure the NetBotz" aria-label="Configure the NetBotz"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.2h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.500 11a7.600 7.600 0 0 0 0 2l-2.100 1.600 2 3.500 2.500-1a7.400 7.400 0 0 0 1.700 1l.400 2.700h4l.400-2.700a7.400 7.400 0 0 0 1.700-1l2.500 1 2-3.500z"/><circle cx="13" cy="12" r="3"/></svg> Configure</button>
+    <button id="edit" data-help="edit.edit">Edit</button>
+    <button id="config-open" data-help="config.open" aria-label="Configure the NetBotz"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19.4 13a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.4 7.4 0 0 0-1.7-1L15 3.2h-4l-.4 2.7a7.4 7.4 0 0 0-1.7 1l-2.5-1-2 3.5L6.500 11a7.600 7.600 0 0 0 0 2l-2.100 1.600 2 3.500 2.500-1a7.400 7.400 0 0 0 1.700 1l.400 2.700h4l.400-2.700a7.400 7.400 0 0 0 1.700-1l2.500 1 2-3.500z"/><circle cx="13" cy="12" r="3"/></svg> Configure</button>
     <span id="edit-bar" class="row" hidden>
-      <button id="add">Add widget</button><button id="levels-open">Warning levels</button><button id="options">Settings</button>
-      <button id="reset">Automatic layout</button><button id="cancel">Cancel</button><button id="save" class="primary">Save for everyone</button>
+      <button id="add" data-help="edit.add">Add widget</button><button id="levels-open" data-help="edit.levels">Warning levels</button><button id="options" data-help="edit.settings">Settings</button>
+      <button id="reset" data-help="edit.reset">Automatic layout</button><button id="cancel" data-help="edit.cancel">Cancel</button><button id="save" data-help="edit.save" class="primary">Save for everyone</button><span data-help="edit.buttons"></span>
     </span>
   </div>
 </header>
@@ -40,15 +40,15 @@
 
 <dialog id="settings"><h2>Settings for everyone</h2>
   <form id="settings-form" method="dialog">
-    <label>Title (“auto” for the model number) <input name="title" maxlength="80" required></label>
-    <label>Temperature <select name="temperature"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label>
-    <label>Clock <select name="time_format"><option value="24h">24-hour</option><option value="12h">12-hour</option></select></label>
-    <label>Date <select name="date_format"><option value="ymd">2027-01-31</option><option value="mdy">01/31/2027</option><option value="dmy">31/01/2027</option></select></label>
-    <label>Time zone <input name="time_zone" list="zones" required><datalist id="zones"></datalist></label>
-    <input type="hidden" name="theme"><div>Theme</div><div id="themes"></div>
-    <label>Rotate camera <select name="rotate"><option value="0">No</option><option value="90">90° right</option><option value="180">Upside down</option><option value="270">90° left</option></select></label>
-    <label>Mirror camera <select name="flip"><option value="none">No</option><option value="horizontal">Left to right</option><option value="vertical">Top to bottom</option></select></label>
-    <label>Seconds between pictures <input name="refresh" type="number" min="1" max="60" required></label>
+    <label data-help="settings.title">Title (“auto” for the model number) <input name="title" maxlength="80" required></label>
+    <label data-help="settings.temperature">Temperature <select name="temperature"><option value="C">Celsius</option><option value="F">Fahrenheit</option></select></label>
+    <label data-help="settings.time_format">Clock <select name="time_format"><option value="24h">24-hour</option><option value="12h">12-hour</option></select></label>
+    <label data-help="settings.date_format">Date <select name="date_format"><option value="ymd">2027-01-31</option><option value="mdy">01/31/2027</option><option value="dmy">31/01/2027</option></select></label>
+    <label data-help="settings.time_zone">Time zone <input name="time_zone" list="zones" required><datalist id="zones"></datalist></label>
+    <input type="hidden" name="theme"><div data-help="settings.theme">Theme</div><div id="themes"></div>
+    <label data-help="settings.rotate">Rotate camera <select name="rotate"><option value="0">No</option><option value="90">90° right</option><option value="180">Upside down</option><option value="270">90° left</option></select></label>
+    <label data-help="settings.flip">Mirror camera <select name="flip"><option value="none">No</option><option value="horizontal">Left to right</option><option value="vertical">Top to bottom</option></select></label>
+    <label data-help="settings.refresh">Seconds between pictures <input name="refresh" type="number" min="1" max="60" required></label>
     <p id="shared-note" hidden>Units, clock, date, time zone, and theme apply to every page.</p>
     <p>Changes preview right away. Press “Save for everyone” to keep them.</p>
     <button>Done</button>
@@ -56,19 +56,19 @@
 
 <dialog id="levels"><h2>Warning levels for everyone</h2>
   <p>Leave a box empty for no limit. A reading has to stay past a limit for a minute before it counts.</p>
-  <form id="levels-form" method="dialog"><div class="scrollx"><table><thead><tr><th>Sensor</th><th>Critical below</th><th>Warning below</th><th>Warning above</th><th>Critical above</th></tr></thead><tbody id="levels-numbers"></tbody></table></div>
-    <div class="scrollx"><table><thead><tr><th>Sensor</th><th>Level</th><th>When it is</th></tr></thead><tbody id="levels-states"></tbody></table></div>
+  <form id="levels-form" method="dialog"><div class="scrollx"><table><thead><tr><th>Sensor</th><th data-help="levels.critical-below">Critical below</th><th data-help="levels.warning-below">Warning below</th><th data-help="levels.warning-above">Warning above</th><th data-help="levels.critical-above">Critical above</th></tr></thead><tbody id="levels-numbers"></tbody></table></div>
+    <div class="scrollx"><table><thead><tr><th>Sensor</th><th data-help="levels.level">Level</th><th data-help="levels.state">When it is</th></tr></thead><tbody id="levels-states"></tbody></table></div>
     <fieldset id="sound-form"><legend>Sound on the NetBotz's speaker</legend>
-      <label>Play for <select name="play"><option value="off">nothing</option><option value="critical">critical alerts</option><option value="warning">warnings and critical alerts</option></select></label>
-      <label>Sound <select name="sound"></select></label>
-      <label>Play again <select name="repeat"><option value="0">never</option><option value="1">every minute</option><option value="5">every 5 minutes</option><option value="15">every 15 minutes</option><option value="30">every 30 minutes</option><option value="60">every hour</option></select></label>
-      <label>Quiet from <input type="time" name="from"> to <input type="time" name="to"></label>
+      <label data-help="sound.play">Play for <select name="play"><option value="off">nothing</option><option value="critical">critical alerts</option><option value="warning">warnings and critical alerts</option></select></label>
+      <label data-help="sound.sound">Sound <select name="sound"></select></label>
+      <label data-help="sound.repeat">Play again <select name="repeat"><option value="0">never</option><option value="1">every minute</option><option value="5">every 5 minutes</option><option value="15">every 15 minutes</option><option value="30">every 30 minutes</option><option value="60">every hour</option></select></label>
+      <label data-help="sound.from">Quiet from <input type="time" name="from"> to <input type="time" name="to"></label>
       <p class="sub" id="sound-note"></p></fieldset>
     <p id="levels-error" role="alert"></p>
     <div class="row"><button type="button" id="levels-suggest">Fill in suggestions</button><button type="button" id="levels-cancel">Cancel</button><button type="submit" class="primary">Done</button></div>
   </form></dialog>
 
-<dialog id="messages"><form method="dialog"><button>Close</button></form><h2>Which alerts go to Slack</h2>
+<dialog id="messages"><form method="dialog"><button>Close</button></form><h2 data-help="messages.slack">Which alerts go to Slack</h2>
   <p>Changes are saved for everyone right away. Alerts that are off still show on the dashboard.</p>
   <div id="messages-list"></div><p id="messages-note" role="status"></p></dialog>
 
@@ -79,6 +79,7 @@
   <div class="row" id="detail-ranges"></div><p id="detail-range"></p><div id="detail-body"></div></dialog>
 
 <dialog id="viewer"><form method="dialog"><button>Close</button></form><p id="viewer-text"></p><div class="frame"><img id="viewer-image" alt="Motion snapshot"></div></dialog>
+<script src="help.js"></script>
 <script src="alerting.js"></script>
 <script src="app.js"></script>
 </body>

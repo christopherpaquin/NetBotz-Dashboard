@@ -67,3 +67,5 @@ See [How to query a NetBotz](appliance-api.md).
   here. Nothing that is still used anywhere in the appliance can be deleted.
 - Passwords and communities of alert actions are never written to the change log, and a
   new password is reported as not checked.
+- Every setting on the page has an explanation in `static/help.js`. A test fails if one
+  is missing.

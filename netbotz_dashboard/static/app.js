@@ -271,7 +271,7 @@ function cameraWidget(w, unit) {
   const img = el("img", { alt: "Live camera" }), error = el("p", { hidden: true });
   const pick = el("select", { ariaLabel: "Camera" }), size = el("select", { ariaLabel: "Picture size" });
   w.body.append(el("div", { className: "frame" }, img, error));
-  w.title.after(el("div", { className: "row" }, pick, size));
+  w.title.after(el("div", { className: "row" }, pick, size, ...helpFor("edit.picture", "picture size")));
   let camera = null, alive = true;
   const choose = () => {
     camera = mine().find((c) => c.id === pick.value) || mine()[0];
@@ -456,7 +456,7 @@ function trendPick(key) {
   if (!s || !isNumeric(s)) return [];
   const box = el("input", { type: "checkbox", checked: shown.trend[id] !== "off" });
   box.onchange = () => { shown.trend = { ...shown.trend }; if (box.checked) delete shown.trend[id]; else shown.trend[id] = "off"; widgets.get(key).update(); };
-  return [el("label", { className: "trend-pick" }, box, "Trend line")];
+  return [el("span", { className: "trend-pick" }, el("label", {}, box, " Trend line"), ...helpFor("edit.trend", "Trend line"))];
 }
 function sparkline({ start, end, points }) {
   const values = points.map((p) => p[1]).filter((v) => v !== null);
@@ -701,7 +701,7 @@ function applySaved() {
 // ---- Editing ----
 const SIZES = { Small: [3, 2], Medium: [4, 3], Wide: [6, 4], Large: [6, 6], "Full width": [12, 6] };
 function sizePicker(key) {
-  const pick = el("select", { className: "sizes", ariaLabel: `Size of ${titleOf(key)}` });
+  const pick = el("select", { className: "sizes", ariaLabel: `Size of ${titleOf(key)}`, title: HELP["edit.size"] });
   const fill = () => {
     const now = layout[key], text = ([, , w, h]) => `${w} × ${h}`;
     const others = Object.keys(layout).filter((k) => k !== key);
@@ -721,7 +721,7 @@ function sizePicker(key) {
 function phoneBar(key) {
   const move = (by) => { const all = phoneKeys(), i = all.indexOf(key), j = i + by; if (j < 0 || j >= all.length) return; [all[i], all[j]] = [all[j], all[i]]; shown.phone = { ...shown.phone, order: all }; position(); widgets.get(key).node.scrollIntoView({ block: "nearest" }); };
   const hide = () => { shown.phone = { ...shown.phone, hidden: [...shown.phone.hidden, key] }; position(); };
-  return el("div", { className: "phone-bar" }, el("button", { onclick: () => move(-1) }, "▲ Up"), el("button", { onclick: () => move(1) }, "▼ Down"), el("button", { onclick: hide }, "Hide"));
+  return el("div", { className: "phone-bar" }, el("button", { onclick: () => move(-1) }, "▲ Up"), el("button", { onclick: () => move(1) }, "▼ Down"), el("button", { onclick: hide }, "Hide"), ...helpFor("edit.phone", "phone layout"));
 }
 function showSize(key, on) {
   const node = widgets.get(key).node;
@@ -734,7 +734,7 @@ function decorate(key) {
   const w = widgets.get(key), node = w.node;
   node.tabIndex = 0;
   node.setAttribute("aria-label", `${titleOf(key)}. Arrow keys move, Shift and arrows resize, Delete removes.`);
-  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" }), sizePicker(key), phoneBar(key), ...trendPick(key)];
+  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" }), sizePicker(key), phoneBar(key), ...trendPick(key), el("span", { className: "size-help" }, ...helpFor("edit.size", "size"))];
   node.append(...w.extra.slice(0, 3), ...w.extra.slice(4)); w.title.after(w.extra[3]);
   w.down = (e) => {
     if (narrow() || e.button || e.target.closest("button, select, label")) return;
@@ -983,7 +983,7 @@ function configSection(name, s, message, known = {}) {
   const inputs = Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? el("input", { type: "checkbox", checked: s.values[f.key] }) : el("input", { type: f.kind === "port" ? "number" : "text", placeholder: f.kind === "community" && !known[f.key] ? "Empty keeps the one it has" : "", value: f.kind === "community" ? known[f.key] || "" : s.values[f.key], maxLength: 200, autocomplete: "off", spellcheck: false })]));
   const now = () => Object.fromEntries(s.fields.map((f) => [f.key, f.kind === "bool" ? inputs[f.key].checked : f.kind === "community" && inputs[f.key].value.trim() === (known[f.key] || "") ? "" : inputs[f.key].value.trim()]));
   const review = el("button", { type: "button" }, "Review changes");
-  const form = el("div", {}, ...s.fields.map((f) => el("label", { className: "field" }, f.label, inputs[f.key])), el("div", { className: "row" }, review));
+  const form = el("div", {}, ...s.fields.map((f) => field(f.label, inputs[f.key], "", `config.${name}.${f.key}`)), el("div", { className: "row" }, review));
   if (name === "snmp") form.prepend(el("p", { className: "known" }, known.read_community ? "The NetBotz never shows its communities. The read community here is the one this dashboard uses." : "The NetBotz never shows its communities. An empty box keeps the one it has."));
   box.append(form, say);
   review.onclick = () => {

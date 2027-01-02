@@ -161,3 +161,9 @@ header .name small, header .name #health, header label { color:inherit; opacity:
 .schedule .on { background:var(--series); } .schedule .part { background:linear-gradient(135deg, var(--series) 50%, transparent 50%); } .schedule .off { background:transparent; }
 @media (max-width:699px) { #config .field select, #config textarea, #config .ticks { width:100%; } .native > div:first-child { flex:1; } .native:has(button + button, select) { flex-wrap:wrap; } .native:has(button + button, select) > div:first-child { flex-basis:100%; } }
 #config fieldset { min-width:0; }
+.help { width:20px; height:20px; min-height:0; padding:0; border-radius:50%; font-size:12px; font-weight:700; line-height:1; color:var(--ink2); background:transparent; border:1px solid var(--axis); cursor:help; vertical-align:middle; position:relative; flex:none; }
+.help::after { content:""; position:absolute; inset:-11px; } .help:hover, .help[aria-expanded=true] { color:var(--ink); border-color:var(--series); }
+.help-bubble { position:fixed; z-index:20; width:max-content; max-width:min(340px, calc(100vw - 16px)); background:var(--surface); color:var(--ink); border:1px solid var(--series); border-radius:8px; padding:10px 12px; font-size:14px; font-weight:400; line-height:1.45; box-shadow:0 6px 24px #0007; overflow-wrap:anywhere; }
+#settings-form label > .help, #settings-form div > .help { margin-right:auto; } th { white-space:nowrap; }
+#config .native .row { align-items:center; }
+.size-help { position:absolute; top:14px; right:calc(56px + 7em); z-index:3; } @media (max-width:699px) { .size-help { display:none; } } .phone-bar { align-items:center; } .phone-bar .help { flex:none; }

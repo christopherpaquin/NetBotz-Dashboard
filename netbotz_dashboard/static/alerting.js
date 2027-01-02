@@ -8,7 +8,14 @@ const INCLUDE = ["If the action asks for it", "Always", "Never"];
 let native = null; // the last answer of api/alerting/read
 
 const button = (text, onclick, className = "") => el("button", { type: "button", className, onclick }, text);
-const field = (label, input, note) => el("label", { className: "field" }, el("span", {}, label, ...(note ? [el("small", { className: "sub" }, note)] : [])), input);
+// The name of a setting, with its explanation if there is one.
+const named = (label, note, help) => el("span", {}, label, " ", ...helpFor(help, label), ...(note ? [el("small", { className: "sub" }, note)] : []));
+function field(label, input, note, help) {
+  input.ariaLabel = note ? `${label}, ${note}` : label;
+  if (HELP[help]) input.setAttribute("aria-description", HELP[help]);
+  return tie(el("label", { className: "field" }, named(label, note, help), input), input);
+}
+const group = (label, help, className, ...inside) => el("div", { className: "field", role: "group", ariaLabel: label }, named(label, "", help), el("span", { className }, ...inside));
 const pick = (options, value) => el("select", {}, ...options.map(([v, text]) => el("option", { value: v, selected: String(v) === String(value) }, text)));
 const nameOf = (list, id) => (list.find((x) => x.id === id) || { label: `${id} (missing)` }).label;
 const sensorOf = (id) => native.sensors.find((s) => s.id === id);
@@ -27,7 +34,7 @@ function measure(p, s) {
 // Each control gives back { node, get }. get() is null while nothing was
 // touched, so that rounding on screen never changes a stored value.
 function control(p, value, s) {
-  const wrap = (input, get, note) => ({ node: field(p.label, input, note), get });
+  const wrap = (input, get, note) => ({ node: field(p.label, input, note, p.help), get });
   const changed = (input, get) => { const first = JSON.stringify(get()); return () => (JSON.stringify(get()) === first ? null : get()); };
   if (p.kind === "bool") { const i = el("input", { type: "checkbox", checked: value }); return wrap(i, changed(i, () => i.checked)); }
   if (p.kind === "number") {
@@ -51,9 +58,9 @@ function control(p, value, s) {
     const boxes = [...(native.choices[p.choices] || [])].map((x) => [x.id, el("input", { type: "checkbox", checked: value.includes(x.id) }), x.label]);
     const lost = value.filter((v) => !boxes.some((b) => b[0] === v));
     const get = () => [...lost, ...boxes.filter((b) => b[1].checked).map((b) => b[0])];
-    return { node: el("div", { className: "field", role: "group", ariaLabel: p.label }, el("span", {}, p.label), el("span", { className: "ticks" }, ...(boxes.length ? boxes.map((b) => el("label", {}, b[1], b[2])) : ["None connected"]))), get: changed(null, get) };
+    return { node: group(p.label, p.help, "ticks", ...(boxes.length ? boxes.map((b) => el("label", {}, b[1], b[2])) : ["None connected"])), get: changed(null, get) };
   }
-  if (p.kind === "schedule") { const g = scheduleGrid(value); return { node: el("details", {}, el("summary", {}, `${p.label}: `, g.words), g.node), get: changed(null, g.get) }; }
+  if (p.kind === "schedule") { const g = scheduleGrid(value); return { node: el("details", {}, el("summary", {}, `${p.label}: `, g.words, " ", ...helpFor(p.help, p.label)), g.node), get: changed(null, g.get) }; }
   if (p.kind === "addresses") { const i = el("textarea", { rows: 2, value: value.join("\n"), spellcheck: false }); return wrap(i, changed(i, () => i.value.split(/[\s,;]+/).filter(Boolean)), "One on each line"); }
   if (p.kind === "lines") { const i = el("textarea", { rows: 4, value, spellcheck: false }); return wrap(i, changed(i, () => i.value)); }
   const secret = p.kind === "secret", i = el("input", { type: secret ? "password" : "text", value, autocomplete: secret ? "new-password" : "off", spellcheck: false, maxLength: 500, placeholder: secret ? "Empty keeps the one it has" : "" });
@@ -173,7 +180,7 @@ function showAlerting(message) {
     box("Alert actions", "What the NetBotz can do about a problem. An action does nothing until a profile uses it.", button("Add an action", () => editItem("action", null)),
       ...action.map((a) => line(a.label, actionWords(a), problem(a), ...(canTest(a) ? [test(a)] : []), ...(a.problem ? [] : [button("Edit", open("action", a))])))),
     box("Alert profiles", "Which actions a threshold starts, and when.", button("Add a profile", () => editProfile(null)),
-      ...profile.map((p) => line(p.label + (p.default ? " (default)" : ""), p.sequences.map(stepWords).join("; ") || "No steps: nothing is sent", problem(p), ...(p.problem ? [] : [pauses(p), button("Edit", () => editProfile(p))])))),
+      ...profile.map((p) => line(p.label + (p.default ? " (default)" : ""), p.sequences.map(stepWords).join("; ") || "No steps: nothing is sent", problem(p), ...(p.problem ? [] : [pauses(p), ...helpFor("profile.pause", "Pause"), button("Edit", () => editProfile(p))])))),
     mailBox(mail, say));
   if (message) $("config").scrollTop = 0;
 }
@@ -196,22 +203,22 @@ const nameInput = (value) => el("input", { type: "text", value, maxLength: 64, a
 
 function editItem(what, item) {
   const isThreshold = what === "threshold", kinds = native.kinds[what];
-  const name = nameInput(item ? item.label : ""), fields = el("div"), first = [];
+  const name = nameInput(item ? item.label : ""), fields = el("div"), first = [], about = el("p", { className: "sub" });
   let kind = item && kinds.find((k) => k.id === item.kind), sensor = isThreshold && item ? sensorOf(item.sensor) : null, controls = {}, extras = {};
   const fits = (s) => kinds.filter((k) => s.classes.includes(k.needs));
   const draw = () => {
-    controls = {}; extras = {};
+    controls = {}; extras = {}; about.textContent = HELP[`kind.${kind.id}`] || "";
     const values = item ? item.values : Object.fromEntries(kind.params.map((p) => [p.id, p.default]));
     if (!item && isThreshold && sensor) for (const p of kind.params) if (p.absolute && p.kind === "number") values[p.id] = p.id === "min" ? sensor.low : sensor.high;
-    const make = (p) => (controls[p.id] = control(p, p.kind === "secret" ? "" : values[p.id], sensor)).node;
+    const make = (p) => (controls[p.id] = control({ ...p, help: `${what}.${p.id}` }, p.kind === "secret" ? "" : values[p.id], sensor)).node;
     const basic = kind.params.filter((p) => !p.advanced).map(make), advanced = kind.params.filter((p) => p.advanced).map(make);
     if (!isThreshold) {
       const x = { sevlist: ["warn", "err", "crit", "fail"], sched: ALWAYS, incpix: 10, incgraph: false, incmap: false, ...(item ? item.extras : {}) };
       const severities = Object.entries(SEVERITY).map(([id, text]) => [id, el("input", { type: "checkbox", checked: x.sevlist.includes(id) }), text]);
-      basic.push(el("div", { className: "field", role: "group", ariaLabel: "For alerts of severity" }, el("span", {}, "For alerts of severity"), el("span", { className: "ticks" }, ...severities.map((s) => el("label", {}, s[1], s[2])))));
+      basic.push(group("For alerts of severity", "action.sevlist", "ticks", ...severities.map((s) => el("label", {}, s[1], s[2]))));
       const was = String(Object.keys(SEVERITY).filter((s) => x.sevlist.includes(s)));
       extras.sevlist = () => { const now = severities.filter((s) => s[1].checked).map((s) => s[0]); return String(now) === was ? null : now; };
-      const add = (key, p, list) => { const c = control(p, x[key], null); extras[key] = c.get; list.push(c.node); };
+      const add = (key, p, list) => { const c = control({ ...p, help: `action.${key}` }, x[key], null); extras[key] = c.get; list.push(c.node); };
       if (kind.includes.canincpix) add("incpix", { kind: "number", label: "Most pictures to include", type: "i32", low: 0, high: 500, unit: "" }, advanced);
       if (kind.includes.canincgraph) add("incgraph", { kind: "bool", label: "Include a graph" }, advanced);
       if (kind.includes.canincmap) add("incmap", { kind: "bool", label: "Include maps" }, advanced);
@@ -229,12 +236,12 @@ function editItem(what, item) {
       // Most useful first: a range for numbers, a state for the others
       const order = (s) => fits(s).sort((a, b) => /Range|nbStateMatchThresh/.test(b.id) - /Range|nbStateMatchThresh/.test(a.id));
       which.onchange = () => { sensor = sensorOf(which.value); fill(order(sensor)); draw(); };
-      sensor = able[0]; fill(order(sensor)); first.push(field("Sensor", which));
+      sensor = able[0]; fill(order(sensor)); first.push(field("Sensor", which, "", "threshold.sensor"));
     } else fill([...kinds].sort((a, b) => a.label.localeCompare(b.label)));
-    first.push(field("Type", choose));
+    first.push(field("Type", choose, "", `${what}.type`));
   } else first.push(el("p", { className: "sub" }, `${isThreshold && sensor ? `${sensorTitle(sensor)}. ` : ""}${item.kind_label}`));
   draw();
-  editor(item ? item.label : isThreshold ? "Add a threshold" : "Add an action", [...first, field("Name", name), fields], item, what, () => {
+  editor(item ? item.label : isThreshold ? "Add a threshold" : "Add an action", [...first, about, field("Name", name, "", `${what}.name`), fields], item, what, () => {
     if (!name.value.trim()) throw new Error("Enter a name");
     const gather = (from) => Object.fromEntries(Object.entries(from).map(([k, c]) => [k, c()]).filter(([, v]) => v !== null));
     const values = gather(Object.fromEntries(Object.entries(controls).map(([k, c]) => [k, c.get]))), more = gather(extras);
@@ -257,10 +264,10 @@ function editProfile(item) {
     const include = Object.fromEntries(["pictures", "graphs", "maps"].map((k) => [k, pick(INCLUDE.map((x, n) => [n, x]), s[k])]));
     const whole = (input, what, by = 1) => { const v = Math.round(parseFloat(input.value) * by); if (!Number.isFinite(v)) throw new Error(`${what}: enter a number`); return v; };
     const startWas = start.value, everyWas = every.value, grid = g.get();
-    const node = el("fieldset", {}, el("legend", {}, "Step"), field("Name", label),
-      el("div", { className: "field", role: "group", ariaLabel: "Do this" }, el("span", {}, "Do this"), el("span", { className: "ticks list" }, ...ticks.map((t) => el("label", {}, t[1], t[2])))),
-      field("Start after", start, "seconds"), field("Repeat until it is over", forever), field("Or repeat this many times", times), field("Time between repeats", every, "minutes"),
-      el("details", {}, el("summary", {}, "More options"), field("Pictures", include.pictures), field("Graphs", include.graphs), field("Maps", include.maps), el("h4", {}, "Schedule: ", g.words), g.node),
+    const node = el("fieldset", {}, el("legend", {}, "Step"), field("Name", label, "", "step.name"),
+      group("Do this", "step.actions", "ticks list", ...ticks.map((t) => el("label", {}, t[1], t[2]))),
+      field("Start after", start, "seconds", "step.start"), field("Repeat until it is over", forever, "", "step.forever"), field("Or repeat this many times", times, "", "step.repeats"), field("Time between repeats", every, "minutes", "step.interval"),
+      el("details", {}, el("summary", {}, "More options"), field("Pictures", include.pictures, "", "step.pictures"), field("Graphs", include.graphs, "", "step.graphs"), field("Maps", include.maps, "", "step.maps"), el("h4", {}, "Schedule: ", g.words, " ", ...helpFor("step.sched", "Schedule")), g.node),
       el("div", { className: "row" }, button("Remove this step", () => { list = list.filter((x) => x.node !== node); node.remove(); })));
     const kept = s.actions.filter((a) => a);
     list.push({ node, get: () => {
@@ -274,7 +281,7 @@ function editProfile(item) {
   };
   const fresh = () => ({ label: `Step ${list.length + 1}`, start: 0, interval: 300, repeats: 0, actions: [], schedule: ALWAYS, pictures: 0, graphs: 0, maps: 0 });
   (item ? item.sequences : [fresh()]).forEach(add);
-  editor(item ? item.label : "Add a profile", [field("Name", name), steps, button("Add a step", () => add(fresh()))], item, "profile", () => {
+  editor(item ? item.label : "Add a profile", [field("Name", name, "", "profile.name"), steps, button("Add a step", () => add(fresh()))], item, "profile", () => {
     if (!name.value.trim()) throw new Error("Enter a name");
     const sequences = list.map((s) => s.get());
     if (item && name.value.trim() === item.label && JSON.stringify(sequences.map(Object.entries).map((e) => e.sort())) === JSON.stringify(item.sequences.map(Object.entries).map((e) => e.sort()))) return null;
@@ -287,7 +294,7 @@ function mailBox(mail, say) {
   if (mail.problem) { box.append(el("p", {}, `${mail.problem}.`)); return box; }
   const text = (value) => el("input", { type: "text", value, maxLength: 200, autocomplete: "off", spellcheck: false }), from = text(mail.values.from);
   const servers = mail.values.servers.map((s) => ({ hostname: text(s.hostname), port: el("input", { type: "number", min: 1, max: 65535, value: s.port ?? "" }), usessl: pick(native.encryption.map((x, n) => [n, x]), s.usessl), user: text(s.user), password: el("input", { type: "password", autocomplete: "new-password", maxLength: 200, placeholder: s.user ? "Empty keeps the one it has" : "" }) }));
-  const part = (s) => [field("Server", s.hostname), field("Port", s.port), field("Encryption", s.usessl), field("User, if it needs a login", s.user), field("Password", s.password)];
+  const part = (s) => [field("Server", s.hostname, "", "mail.hostname"), field("Port", s.port, "", "mail.port"), field("Encryption", s.usessl, "", "mail.usessl"), field("User, if it needs a login", s.user, "", "mail.user"), field("Password", s.password, "", "mail.password")];
   const save = button("Review changes", () => {
     reviewSave({ what: "mail", version: mail.version, values: { from: from.value, servers: servers.map((s) => ({ hostname: s.hostname.value, port: s.port.value === "" ? null : +s.port.value, usessl: +s.usessl.value, user: s.user.value, password: s.password.value })) } }, box, note, [save]);
   }, "primary");
@@ -296,6 +303,6 @@ function mailBox(mail, say) {
     test.disabled = true; tell(note, "Asking the NetBotz to send it…");
     post("api/alerting/test", { what: "mail", address: address.value }).then(() => { tell(note, "The NetBotz was asked to send it. Check that it arrives: the NetBotz does not tell whether it does."); }, (x) => { tell(note, `Not sent: ${x.message}`); }).finally(() => { test.disabled = false; });
   });
-  box.append(field("From address", from), ...part(servers[0]), el("details", {}, el("summary", {}, "Backup server"), ...part(servers[1])), el("div", { className: "row" }, save), el("div", { className: "row" }, address, test), el("p", { className: "sub" }, "The test uses the saved settings."), note);
+  box.append(field("From address", from, "", "mail.from"), ...part(servers[0]), el("details", {}, el("summary", {}, "Backup server"), ...part(servers[1])), el("div", { className: "row" }, save), el("div", { className: "row" }, address, test, ...helpFor("mail.test", "Send a test e-mail")), el("p", { className: "sub" }, "The test uses the saved settings."), note);
   return box;
 }

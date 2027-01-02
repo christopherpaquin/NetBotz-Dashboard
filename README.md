@@ -172,6 +172,9 @@ NetBotz**, put the new one in `.env` as `NETBOTZ_PASSWORD` and run
 
 ## ⚙️ Configure the NetBotz itself
 
+Press the **?** beside any setting to read what it does. With a mouse, pointing at
+it is enough.
+
 The **Configure** button with the gear, at the top right, changes settings inside
 the NetBotz, which used to need the old Java program.
 
