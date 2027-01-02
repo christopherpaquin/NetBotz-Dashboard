@@ -55,3 +55,8 @@ See [How to query a NetBotz](appliance-api.md).
   breaks after sending, the outcome is reported as unknown, not as failed.
 - There is no nginx or Apache. Python's own HTTPS server is enough for a few
   viewers on a home or office network.
+- The sound for alerts has its own thread, so it does not depend on Slack. An alert
+  is marked as seen by its number, so a page that is out of date cannot mark a
+  newer one.
+- Motion pictures are not sent to Slack: its webhooks carry only text, and the owner
+  preferred that to setting up a Slack app.

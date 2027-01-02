@@ -54,7 +54,7 @@ the old Java program.
 | 19 color themes, some in the style of Grafana, Ubuntu, Nord, and Dracula | ✅ |
 | Made for phones and tablets too | ✅ |
 | Network speed and traffic, using SNMP | ✅ Optional |
-| Play a test sound on the NetBotz's speaker | ✅ |
+| Play a test sound, or a sound for alerts, on the NetBotz's speaker | ✅ |
 | Change time servers, DNS, SNMP, and location in the NetBotz itself | ✅ |
 
 This project is not affiliated with APC or Schneider Electric.
@@ -124,6 +124,7 @@ folder, so it needs no special policy.
 | Make two widgets the same size | In **Edit**, use the size menu on the widget |
 | Add a gauge, graph, or list | **Edit**, then **Add widget** |
 | Change °F or °C, clock, theme, or camera angle | **Edit**, then **Settings** |
+| Show a reading without its small graph | **Edit**, then untick **Trend line** on it |
 | Keep your changes | **Save for everyone** |
 
 The layout is shared: everyone who logs in sees the same page and can change it.
@@ -224,11 +225,23 @@ warns about the certificate.
 | A camera or sensor pod is disconnected, and when it is back | 1 minute |
 | A NetBotz stops answering, and when it is back | 5 minutes |
 
+**Mark as seen**: each alert in the Alerts list has this button. It shows everyone
+that somebody is on it, and stops the sound. The alert stays in the list until the
+problem is over. If it gets worse, it counts as new.
+
+**Sound**: under **Edit**, **Warning levels**, the NetBotz can play a sound on its own
+speaker for alerts, once or again every few minutes until someone marks them as
+seen. Set quiet hours for the night; what is still wrong afterwards sounds then.
+You need a speaker on the camera pod and a *Play Audio Alert* action, which
+Advanced View can create. This works without Slack.
+
 ⚠️ This is a convenience, not a safety system:
 
 - It cannot warn you when its own computer, your network, or Slack is down.
 - A sensor that loses its reading keeps its last level.
 - A state that comes and goes between two readings can be missed.
+- Alarms that were set up in the NetBotz itself are shown, but cannot be marked as
+  seen here, and do not play this sound.
 - Unsent messages are tried again for a day. Rarely, one arrives twice, with the
   same alert number.
 
@@ -328,7 +341,8 @@ post. Do not post passwords, pictures, or whole XML answers.
   ignores. Slack messages hold names and values, never pictures or addresses.
 - ⚙️ Every change to the NetBotz is recorded, including SNMP communities, and
   everyone who can log in can see that list.
-- 🔊 Everyone can play the test sound, unless you set `SPEAKER_TEST=false`.
+- 🔊 Everyone can play the test sound. `SPEAKER_TEST=false` turns off that and the
+  sound for alerts.
 - 📡 SNMP v1 and v2c are not encrypted. Use a read-only community that is not
   also a password.
 

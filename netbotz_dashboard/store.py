@@ -41,6 +41,19 @@ class Store:
         self._db.row_factory = sqlite3.Row
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
+        self._add_columns()
+
+    def _add_columns(self) -> None:
+        """Bring a database from an older version up to date."""
+        with self._db:
+            have = {r["name"] for r in self._db.execute("PRAGMA table_info(alert_level)")}
+            for column in ("alert", "seen_ms", "sounded_ms"):
+                if column not in have:
+                    self._db.execute(f"ALTER TABLE alert_level ADD COLUMN {column} INTEGER")
+            self._db.execute(
+                "UPDATE alert_level SET alert=COALESCE((SELECT MAX(id) FROM alert a WHERE a.sensor="
+                "alert_level.sensor AND a.level>0), 0) WHERE alert IS NULL"  # 0: log entry expired
+            )
 
     def close(self) -> None:
         with self._lock:
@@ -202,6 +215,29 @@ class Store:
         with self._lock:
             return dict(self._db.execute("SELECT sensor, level FROM alert_level").fetchall())
 
+    def active_alerts(self) -> dict[str, dict[str, Any]]:
+        """By sensor: its level, the number of the alert, and when it was seen
+        and last heard."""
+        with self._lock:
+            rows = self._db.execute("SELECT * FROM alert_level").fetchall()
+        return {r["sensor"]: {k: r[k] for k in r.keys() if k != "sensor"} for r in rows}
+
+    def mark_seen(self, sensor: str, number: int, now_ms: int) -> bool:
+        """False if that alert is over, or a worse one has taken its place."""
+        with self._lock, self._db:
+            cursor = self._db.execute(
+                "UPDATE alert_level SET seen_ms=COALESCE(seen_ms, ?) WHERE sensor=? AND alert=?",
+                (now_ms, sensor, number),
+            )
+        return cursor.rowcount == 1
+
+    def mark_sounded(self, alerts: list[tuple[str, int]], now_ms: int) -> None:
+        with self._lock, self._db:
+            self._db.executemany(
+                "UPDATE alert_level SET sounded_ms=? WHERE sensor=? AND alert=?",
+                [(now_ms, sensor, number) for sensor, number in alerts],
+            )
+
     def record_alerts(
         self,
         now_ms: int,
@@ -212,17 +248,25 @@ class Store:
         have no limits any more, so they are cleared without a message."""
         with self._lock, self._db:
             for sensor, label, level, text, sent, error in changes:
-                if level:
-                    self._db.execute(
-                        "INSERT OR REPLACE INTO alert_level VALUES (?,?)", (sensor, level)
-                    )
-                else:
-                    self._db.execute("DELETE FROM alert_level WHERE sensor=?", (sensor,))
-                self._db.execute(
+                number = self._db.execute(
                     "INSERT INTO alert (ms, sensor, label, level, text, sent, error)"
                     " VALUES (?,?,?,?,?,?,?)",
                     (now_ms, sensor, label, level, text, sent, error),
-                )
+                ).lastrowid
+                before = self._db.execute(
+                    "SELECT level FROM alert_level WHERE sensor=?", (sensor,)
+                ).fetchone()
+                if not level:
+                    self._db.execute("DELETE FROM alert_level WHERE sensor=?", (sensor,))
+                elif before and level < before[0]:  # better, so still the same problem
+                    self._db.execute(
+                        "UPDATE alert_level SET level=? WHERE sensor=?", (level, sensor)
+                    )
+                else:  # new or worse: nobody has seen or heard this yet
+                    self._db.execute(
+                        "INSERT OR REPLACE INTO alert_level (sensor, level, alert) VALUES (?,?,?)",
+                        (sensor, level, number),
+                    )
             self._db.executemany("DELETE FROM alert_level WHERE sensor=?", [(g,) for g in gone])
 
     def waiting_alerts(self) -> list[dict[str, Any]]:

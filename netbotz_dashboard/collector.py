@@ -134,6 +134,15 @@ class Collector:
         finally:
             self._sound_lock.release()
 
+    def sound_alert(self, sound: str) -> None:
+        """Play an alert sound, or the first one if none was chosen."""
+        with self._sound_lock:
+            sound = sound or next((s.id for s in self.sounds), "")
+            if not sound:
+                raise ValueError("the unit has no audio alert set up")
+            self._client.play(sound)
+            self._sound_played = self._now()
+
     def run_network(self) -> None:
         """Runs in its own thread, so slow SNMP never delays the sensors."""
         while not self._stop.is_set():

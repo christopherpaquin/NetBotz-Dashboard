@@ -158,6 +158,7 @@ class App:
             "network": collector.network.status if collector.network else None,
             "alerts": {
                 "levels": self.store.alert_levels(),
+                "active": self.store.active_alerts(),
                 "recent": self.store.recent_alerts(),
                 "slack": self.sender is not None,
                 "error": self.sender.error if self.sender else None,
@@ -186,6 +187,7 @@ class Overview:
     def status(self) -> dict[str, Any]:
         settings = {**self.settings.current(), "levels": {}}
         cameras, sensors, pods, levels, recent, errors = [], [], {}, {}, [], []
+        active: dict[str, Any] = {}
         offline = []
         for unit, app in self._apps.items():
             one = app.status()
@@ -202,6 +204,7 @@ class Overview:
                 )
             pods.update({f"{k}@{unit}": p for k, p in one["pods"].items()})
             levels.update({f"{k}@{unit}": v for k, v in one["alerts"]["levels"].items()})
+            active.update({f"{k}@{unit}": v for k, v in one["alerts"]["active"].items()})
             settings["levels"].update(
                 {f"{k}@{unit}": v for k, v in one["settings"]["levels"].items()}
             )
@@ -226,6 +229,7 @@ class Overview:
             "network": None,
             "alerts": {
                 "levels": levels,
+                "active": active,
                 "recent": sorted(recent, key=lambda a: a["ms"], reverse=True)[:50],
                 "slack": any(a.sender for a in self._apps.values()),
                 "error": errors[0] if errors else None,
@@ -328,6 +332,7 @@ class Handler(BaseHTTPRequestHandler):
             {
                 "/api/speaker-test": self._play,
                 "/api/alert-test": self._test_alert,
+                "/api/alert-seen": self._mark_seen,
                 "/api/config/read": self._read_config,
                 "/api/config/save": self._save_config,
             }
@@ -399,6 +404,14 @@ class Handler(BaseHTTPRequestHandler):
         except DeliveryError as exc:
             return self._json({"error": str(exc)}, 502)
         self._json({"ok": True})
+
+    def _mark_seen(self, app: App, body: dict[str, Any]) -> None:
+        sensor, number = body.get("sensor"), body.get("alert")
+        if not isinstance(sensor, str) or type(number) is not int:
+            return self._json({"error": "which alert?"}, 400)
+        if not app.store.mark_seen(sensor, number, time.time_ns() // 1_000_000):
+            return self._json({"error": "this alert has changed or is over"}, 409)
+        self._json({"active": app.store.active_alerts()})
 
     def _config_allowed(self) -> bool:
         if not self.site.config.allow_config:

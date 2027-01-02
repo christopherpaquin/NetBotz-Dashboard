@@ -174,6 +174,24 @@ function gaugeInto(w, s) {
   w.body.replaceChildren(el("div", { className: "gauge" }, g, el("div", { className: "big" }, show(s, s.value)), ...(n === null ? [] : [levelTag(n)])));
   markLevel(w, s);
 }
+function activeAlert(w, key, level, text) {
+  const a = state.alerts.active[key], line = el("span", {}, levelTag(level), ` ${text}`);
+  // The NetBotz's own alarms are not kept here, so they cannot be marked.
+  if (!a) return el("div", { className: "active-alert" }, line);
+  if (a.seen_ms) return el("div", { className: "active-alert seen" }, line, el("span", { className: "sub" }, `Seen ${since(a.seen_ms)}`));
+  const b = el("button", {}, "Mark as seen");
+  b.onclick = async () => {
+    const [sensor, unit] = key.split("@");
+    b.disabled = true;
+    try {
+      const r = await call(`${unit ? `d/${unit}/` : ""}api/alert-seen`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sensor, alert: a.alert }) });
+      for (const [k, v] of Object.entries(r.active)) state.alerts.active[unit ? `${k}@${unit}` : k] = v;
+      w.note = "";
+    } catch (e) { w.note = `Not marked: ${e.message}`; setTimeout(() => { w.note = ""; w.update(); }, 8000); }
+    w.update();
+  };
+  return el("div", { className: "active-alert" }, line, b);
+}
 function alertsInto(w) {
   // Turns an alert key such as pod.X or appliance@unit into words.
   const say = (key) => {
@@ -183,7 +201,7 @@ function alertsInto(w) {
     return s ? `${sensorName(s)}: ${show(s, s.value)}${ownAlarm(s) ? " (the NetBotz’s own alarm, not sent to Slack)" : ""}` : key;
   };
   const a = state.alerts, active = [...Object.entries(a.levels), ...state.sensors.filter(ownAlarm).map((s) => [s.id, 2])];
-  const head = active.length ? active.map(([key, n]) => el("p", {}, levelTag(n), ` ${say(key)}`))
+  const head = active.length ? active.map(([key, n]) => activeAlert(w, key, n, say(key)))
     : [Object.keys(shown.levels).length ? el("p", {}, levelTag(0), " Nothing needs attention")
       : el("p", { className: "sub" }, onOverview() ? "No warning levels are set. Set them on each unit’s own page." : "No warning levels are set. Press Edit, then Warning levels.")];
   const sent = (r) => (r.sent === 1 ? "Sent to Slack" : r.sent === 0 ? "Waiting to send" : r.error === "turned off" ? "Turned off" : r.error ? `Not sent: ${r.error}` : "");
@@ -427,6 +445,19 @@ function valueInto(w, s) {
   if (!w.spark) { w.spark = el("div", { className: "spark" }); w.body.replaceChildren(el("div", { className: "reading" }, top, w.spark)); }
   else w.body.firstChild.firstChild.replaceWith(top);
 }
+function plainInto(w, s) {
+  markLevel(w, s);
+  const n = levelOf(s);
+  w.spark = null; w.mark = "";
+  w.body.replaceChildren(el("div", { className: "reading plain" }, el("div", { className: "big" }, show(s, s.value)), ...(n ? [levelTag(n)] : [])));
+}
+function trendPick(key) {
+  const [type, id] = typeOf(key), s = type === "value" && sensor(id);
+  if (!s || !isNumeric(s)) return [];
+  const box = el("input", { type: "checkbox", checked: shown.trend[id] !== "off" });
+  box.onchange = () => { shown.trend = { ...shown.trend }; if (box.checked) delete shown.trend[id]; else shown.trend[id] = "off"; widgets.get(key).update(); };
+  return [el("label", { className: "trend-pick" }, box, "Trend line")];
+}
 function sparkline({ start, end, points }) {
   const values = points.map((p) => p[1]).filter((v) => v !== null);
   if (!values.length) return "";
@@ -589,6 +620,7 @@ function build(key) {
     if (s.kind === "nbSpeakerPlugSnr" && !onOverview()) return speakerInto(w, s);
     if (s.kind === "nbLinkStatusSnr" && state.network) return networkInto(w, s);
     if (!w.spark) body.replaceChildren();
+    if (isNumeric(s) && shown.trend[s.id] === "off") return plainInto(w, s);
     valueInto(w, s);
     if (isNumeric(s)) trendInto(w, async (a, b) => sparkline(await history(id)(a, b)));
   };
@@ -660,7 +692,7 @@ function render() {
   for (const w of widgets.values()) w.update();
 }
 function applySaved() {
-  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera, levels: state.settings.levels, messages: state.settings.messages, phone: state.settings.phone });
+  shown = structuredClone({ display: state.settings.display, camera: state.settings.camera, levels: state.settings.levels, messages: state.settings.messages, phone: state.settings.phone, sound: state.settings.sound, trend: state.settings.trend });
   base = state.settings.version;
   const saved = state.settings.layout;
   layout = Object.keys(saved).length ? structuredClone(saved) : automatic();
@@ -702,10 +734,10 @@ function decorate(key) {
   const w = widgets.get(key), node = w.node;
   node.tabIndex = 0;
   node.setAttribute("aria-label", `${titleOf(key)}. Arrow keys move, Shift and arrows resize, Delete removes.`);
-  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" }), sizePicker(key), phoneBar(key)];
-  node.append(...w.extra.slice(0, 3)); w.title.after(w.extra[3]);
+  w.extra = [el("button", { className: "remove", ariaLabel: `Remove ${titleOf(key)}`, onclick: () => removeWidget(key) }, "✕"), el("div", { className: "sizer" }), sizePicker(key), phoneBar(key), ...trendPick(key)];
+  node.append(...w.extra.slice(0, 3), ...w.extra.slice(4)); w.title.after(w.extra[3]);
   w.down = (e) => {
-    if (narrow() || e.button || e.target.closest("button, select")) return;
+    if (narrow() || e.button || e.target.closest("button, select, label")) return;
     // With a finger, only the title and the corner drag, so the page can scroll.
     if (e.pointerType === "touch" && !e.target.closest("h2, .sizer")) return;
     e.preventDefault(); node.focus({ preventScroll: true });
@@ -769,7 +801,7 @@ $("save").onclick = async () => {
   $("save").disabled = true;
   try {
     layout = settle(layout);
-    state.settings = await call("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: base, settings: onOverview() ? { display: shown.display, phone: shown.phone, layout } : { ...shown, layout } }) });
+    state.settings = await call("api/settings", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ version: base, settings: onOverview() ? { display: shown.display, phone: shown.phone, trend: shown.trend, layout } : { ...shown, layout } }) });
     setEditing(false); notice(); applySaved(); render();
   } catch (e) {
     notice(e.code === 409 ? "Not saved: the settings changed while you were editing. Press Cancel to load them, then make your changes again." : `Not saved: ${e.message}`);
@@ -833,6 +865,12 @@ $("levels-open").onclick = () => {
     const row = el("tr", {}, el("td", {}, sensorName(s)), el("td", {}, level), el("td", {}, which));
     row.sensor = s; return row;
   }));
+  const f = $("sound-form"), pick = (n) => f.querySelector(`[name=${n}]`), { play, sound, repeat, quiet } = shown.sound, sounds = state.speaker.sounds;
+  pick("sound").replaceChildren(el("option", { value: "" }, sounds.length ? "the first one" : "none set up"), ...sounds.map((x) => el("option", { value: x.id }, x.label)));
+  if (![...pick("repeat").options].some((o) => o.value === String(repeat))) pick("repeat").append(el("option", { value: repeat }, `every ${repeat} minutes`));
+  pick("play").value = play; pick("sound").value = sound; pick("repeat").value = repeat; [pick("from").value, pick("to").value] = quiet ? quiet.split("-") : ["", ""];
+  const plug = state.sensors.find((s) => s.kind === "nbSpeakerPlugSnr");
+  $("sound-note").textContent = `${!sounds.length ? "The NetBotz has no audio alert set up, so nothing can play. " : plug && plug.value !== 1 ? "No speaker is connected now. " : ""}It stops when the problem is over or someone marks the alert as seen. Quiet hours use the clock of the computer that runs the dashboard.`;
   $("levels").showModal();
 };
 $("levels-cancel").onclick = () => $("levels").close();
@@ -859,6 +897,9 @@ $("levels-form").onsubmit = (e) => {
     const [level, which] = row.querySelectorAll("select");
     if (level.value) next[row.sensor.id] = `${level.value} ${which.value.split(/\s+/).join(" ")}`; else delete next[row.sensor.id];
   }
+  const pick = (n) => $("sound-form").querySelector(`[name=${n}]`).value, from = pick("from"), to = pick("to");
+  if (!from !== !to) { e.preventDefault(); $("levels-error").textContent = "Quiet hours need both times, or neither."; return; }
+  shown.sound = { play: pick("play"), sound: pick("sound"), repeat: +pick("repeat"), quiet: from ? `${from}-${to}` : "" };
   shown.levels = next; render();
 };
 

@@ -146,3 +146,9 @@ header .name small, header .name #health, header label { color:inherit; opacity:
 /* On narrow tiles the reading and its trend matter more than the time. */
 .reading { container-type:inline-size; } @container (max-width:250px) { .reading .top .sub:not(:has(.level)) { display:none; } }
 @media (max-width:699px) { header button { white-space:nowrap; padding:6px 8px; } .notice { margin:0 10px 8px; } #settings-form input:not([type=number]) { width:100%; } }
+.active-alert { display:flex; gap:10px; align-items:center; justify-content:space-between; flex-wrap:wrap; padding:4px 0; } .active-alert.seen { opacity:.75; }
+#sound-form { border:1px solid var(--grid); border-radius:var(--radius,8px); padding:10px 14px; display:flex; flex-wrap:wrap; gap:10px 18px; align-items:center; } #sound-form p { width:100%; } #sound-form input { width:auto; }
+.trend-pick { display:none; } .editing .trend-pick { display:flex; gap:8px; align-items:center; font-size:13px; position:absolute; left:14px; bottom:8px; z-index:3; background:var(--surface); padding:2px 6px; border-radius:6px; }
+.trend-pick input { width:18px; height:18px; min-height:0; accent-color:var(--series); }
+.reading.plain { justify-content:center; container-type:size; } .reading.plain .big { font-size:clamp(28px, min(86cqh, 19cqw), 96px); line-height:1.05; }
+@media (max-width:699px) { .reading.plain { container-type:inline-size; } .reading.plain .big { font-size:44px; } .editing .trend-pick { position:static; margin-bottom:8px; } }

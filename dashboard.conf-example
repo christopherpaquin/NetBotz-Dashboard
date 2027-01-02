@@ -50,6 +50,21 @@ all = on
 appliance = on
 pods = on
 
+[sound]
+# A sound on the NetBotz's own speaker while there is an alert that nobody has
+# marked as seen. play = off, critical, or warning (warning and worse)
+play = off
+# The id of an audio alert action in the NetBotz. Empty uses the first one
+sound =
+# Minutes until it plays again, 0 to 60. 0 plays it once
+repeat = 0
+# No sound between these times, such as 22:00-07:00. Empty means never quiet
+quiet =
+
+[trend]
+# The small graph under a current reading is on, unless it is turned off here:
+#   nbAlinkEnc_0_6_TEMP = off
+
 [layout]
 # widget = column row width height
 # The page is 12 columns wide. Delete a line to hide that widget. With no

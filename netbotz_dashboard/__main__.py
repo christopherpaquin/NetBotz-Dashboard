@@ -12,7 +12,7 @@ import time
 from pathlib import Path
 
 from . import __version__
-from .alerts import Alerter, Sender, Slack
+from .alerts import Alerter, Chime, Sender, Slack
 from .client import Client
 from .collector import Collector
 from .config import MAIN, Config, ConfigError, Device, load
@@ -70,6 +70,11 @@ class Unit:
         if sender:
             threading.Thread(
                 target=sender.run, args=(collector.stopping,), name=f"{unit}-alerts", daemon=True
+            ).start()
+        if self.app.device.speaker_test:
+            chime = Chime(self.app.store, self.app.settings, collector.sound_alert, now_ms)
+            threading.Thread(
+                target=chime.run, args=(collector.stopping,), name=f"{unit}-sound", daemon=True
             ).start()
         threading.Thread(target=collector.run_network, name=f"{unit}-network", daemon=True).start()
 

@@ -58,6 +58,12 @@
   <p>Leave a box empty for no limit. A reading has to stay past a limit for a minute before it counts.</p>
   <form id="levels-form" method="dialog"><div class="scrollx"><table><thead><tr><th>Sensor</th><th>Critical below</th><th>Warning below</th><th>Warning above</th><th>Critical above</th></tr></thead><tbody id="levels-numbers"></tbody></table></div>
     <div class="scrollx"><table><thead><tr><th>Sensor</th><th>Level</th><th>When it is</th></tr></thead><tbody id="levels-states"></tbody></table></div>
+    <fieldset id="sound-form"><legend>Sound on the NetBotz's speaker</legend>
+      <label>Play for <select name="play"><option value="off">nothing</option><option value="critical">critical alerts</option><option value="warning">warnings and critical alerts</option></select></label>
+      <label>Sound <select name="sound"></select></label>
+      <label>Play again <select name="repeat"><option value="0">never</option><option value="1">every minute</option><option value="5">every 5 minutes</option><option value="15">every 15 minutes</option><option value="30">every 30 minutes</option><option value="60">every hour</option></select></label>
+      <label>Quiet from <input type="time" name="from"> to <input type="time" name="to"></label>
+      <p class="sub" id="sound-note"></p></fieldset>
     <p id="levels-error" role="alert"></p>
     <div class="row"><button type="button" id="levels-suggest">Fill in suggestions</button><button type="button" id="levels-cancel">Cancel</button><button type="submit" class="primary">Done</button></div>
   </form></dialog>

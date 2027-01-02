@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import JPEG, NOW, document, motion
+from conftest import JPEG, NOW, document, free_port, motion
 
 from netbotz_dashboard import server as server_module
 from netbotz_dashboard.client import Client
@@ -18,6 +18,8 @@ from netbotz_dashboard.settings import PageSettings, Settings
 from netbotz_dashboard.setup_env import complete
 from netbotz_dashboard.store import Store
 
+PORT = free_port()
+
 
 @pytest.fixture
 def site(appliance, cert, tmp_path, monkeypatch):
@@ -26,7 +28,7 @@ def site(appliance, cert, tmp_path, monkeypatch):
     env.write_text(
         f"NETBOTZ_HOST=127.0.0.1\nNETBOTZ_PORT={appliance.port}\nNETBOTZ_USER=u\n"
         f"NETBOTZ_PASSWORD=p\nNETBOTZ_FINGERPRINT={appliance.fingerprint}\n"
-        f"DASHBOARD_BIND=127.0.0.1\nDASHBOARD_PORT=8459\nDASHBOARD_USER=me\n"
+        f"DASHBOARD_BIND=127.0.0.1\nDASHBOARD_PORT={PORT}\nDASHBOARD_USER=me\n"
         f"DASHBOARD_PASSWORD=pw\nDASHBOARD_CERT={cert[0]}\nDASHBOARD_KEY={cert[1]}\n"
         f"DATA_DIR={tmp_path}\n"
     )
@@ -45,7 +47,7 @@ def site(appliance, cert, tmp_path, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def get(path, login="me:pw"):
-        request = urllib.request.Request("https://127.0.0.1:8459" + path)
+        request = urllib.request.Request(f"https://127.0.0.1:{PORT}" + path)
         if login:
             request.add_header(
                 "Authorization", "Basic " + base64.b64encode(login.encode()).decode()
@@ -138,7 +140,7 @@ def test_setup_fills_blanks_once_and_keeps_edits(appliance, tmp_path):
 
 def put(path, body, login="me:pw", kind="application/json", method="PUT"):
     request = urllib.request.Request(
-        "https://127.0.0.1:8459" + path, data=json.dumps(body).encode(), method=method
+        f"https://127.0.0.1:{PORT}" + path, data=json.dumps(body).encode(), method=method
     )
     request.add_header("Content-Type", kind)
     if login:

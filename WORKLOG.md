@@ -59,3 +59,9 @@
 **Decision:** No second password: the owner wants the dashboard login to be enough, and communities shown in plain text. ALLOW_CONFIG=false serves view-only installs. Phones have their own order, not their own layout.
 **Why:** The owner is the only user, and the merge form of a write keeps hidden passwords, which removed the reason to leave SNMP out.
 **Progress:** All four settings were changed on a real unit and survived a restart.
+
+## 2027-01-01 21:00
+**Task:** Mark alerts as seen, sound for alerts, trend line switch.
+**Decision:** No motion pictures in Slack: a webhook cannot carry them, and the owner chose to skip that. Quiet hours were added to the sound although nobody asked.
+**Why:** The speaker is in a bedroom, and a repeating sound at night would get the whole feature turned off.
+**Progress:** Tested with a simulated unit. No speaker is connected to the real one yet.

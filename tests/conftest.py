@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import socket
 import ssl
 import subprocess
 import threading
@@ -11,6 +12,12 @@ import pytest
 
 NOW = 1_800_000_000_000
 JPEG = b"\xff\xd8\xff\xe0fake"
+
+
+def free_port() -> int:
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
 
 
 def document(now: int, body: str) -> bytes:

@@ -1,4 +1,5 @@
 import json
+import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
@@ -7,11 +8,13 @@ import pytest
 from netbotz_dashboard import alerts
 from netbotz_dashboard.alerts import (
     Alerter,
+    Chime,
     DeliveryError,
     Limits,
     Sender,
     Slack,
     StateRule,
+    is_quiet,
     message,
     parse_rule,
 )
@@ -422,3 +425,143 @@ def test_an_expected_restart_gets_twice_the_time(rig):
     for _ in range(3):
         rig.step(seconds=30, poll=False)
     assert rig.log() == [("appliance", 2)]
+
+
+def raise_alert(rig, value=65):
+    for _ in range(14):
+        rig.step(value)
+
+
+def test_seen_is_kept_on_improvement_and_reset_when_it_gets_worse(rig):
+    raise_alert(rig, 75)
+    first = rig.store.active_alerts()["t"]
+    assert first["level"] == 2 and first["seen_ms"] is None
+    assert rig.store.mark_seen("t", first["alert"], 5) and rig.store.mark_seen(
+        "t", first["alert"], 9
+    )
+    raise_alert(rig, 65)
+    better = rig.store.active_alerts()["t"]
+    assert (better["level"], better["seen_ms"], better["alert"]) == (1, 5, first["alert"])
+    raise_alert(rig, 75)
+    worse = rig.store.active_alerts()["t"]
+    assert worse["level"] == 2 and worse["seen_ms"] is None and worse["alert"] != first["alert"]
+
+
+def test_an_old_page_cannot_mark_a_newer_alert(rig):
+    raise_alert(rig)
+    old = rig.store.active_alerts()["t"]["alert"]
+    raise_alert(rig, 50)
+    assert not rig.store.mark_seen("t", old, 5)
+    raise_alert(rig)
+    assert not rig.store.mark_seen("t", old, 5)
+    assert rig.store.active_alerts()["t"]["seen_ms"] is None
+
+
+def test_database_of_an_older_version_is_brought_up_to_date(tmp_path):
+    path = tmp_path / "old.db"
+    with sqlite3.connect(path) as db:
+        db.execute("CREATE TABLE alert_level (sensor TEXT PRIMARY KEY, level INTEGER NOT NULL)")
+        db.execute("INSERT INTO alert_level VALUES ('t', 1), ('expired', 2)")
+        db.execute(
+            "CREATE TABLE alert (id INTEGER PRIMARY KEY AUTOINCREMENT, ms INTEGER NOT NULL,"
+            " sensor TEXT NOT NULL, label TEXT NOT NULL, level INTEGER NOT NULL,"
+            " text TEXT NOT NULL, sent INTEGER NOT NULL, error TEXT)"
+        )
+        db.execute("INSERT INTO alert VALUES (7, 1, 't', 'T', 1, 'x', 1, NULL)")
+    db.close()
+    for _ in range(2):  # and doing it again changes nothing
+        store = Store(path)
+        assert store.active_alerts() == {
+            "t": {"level": 1, "alert": 7, "seen_ms": None, "sounded_ms": None},
+            "expired": {"level": 2, "alert": 0, "seen_ms": None, "sounded_ms": None},
+        }
+        store.close()
+
+
+@pytest.mark.parametrize(
+    "span,minute,quiet",
+    [("", 0, False), ("22:00-07:00", 1320, True), ("22:00-07:00", 419, True),
+     ("22:00-07:00", 420, False), ("22:00-07:00", 720, False), ("12:30-13:00", 760, True),
+     ("12:30-13:00", 780, False), ("08:00-08:00", 480, False)],
+)  # fmt: skip
+def test_quiet_hours(span, minute, quiet):
+    assert is_quiet(span, minute) is quiet
+
+
+class Speaker:
+    def __init__(self, rig, sound):
+        rig.conf.write_text(f"{rig.conf.read_text()}[sound]\n{sound}")
+        self.played, self.minute, self.broken, self.rig = [], 720, False, rig
+
+        def play(sound):
+            if self.broken:
+                raise OSError("no")
+            self.played.append(sound)
+
+        self.chime = Chime(rig.store, rig.settings, play, lambda: rig.now, lambda: self.minute)
+
+    def wait(self, minutes, value=65):
+        for _ in range(minutes * 12):
+            self.rig.step(value)
+            self.chime.tick()
+        return len(self.played)
+
+
+def test_sound_plays_once_or_repeats_until_seen(rig):
+    speaker = Speaker(rig, "play = warning\nsound = beep\nrepeat = 0\n")
+    assert speaker.wait(10) == 1 and speaker.played == ["beep"]
+    assert speaker.wait(3, 75) == 2  # worse, so again
+    assert speaker.wait(5, 50) == 2
+    rig.conf.write_text(rig.conf.read_text().replace("repeat = 0", "repeat = 5"))
+    assert speaker.wait(12) == 5  # at once, and after 5 and 10 minutes
+    rig.store.mark_seen("t", rig.store.active_alerts()["t"]["alert"], rig.now)
+    assert speaker.wait(20) == 5
+
+
+def test_sound_respects_level_quiet_hours_and_off(rig):
+    speaker = Speaker(rig, "play = critical\nquiet = 22:00-07:00\n")
+    assert speaker.wait(3) == 0
+    speaker.minute = 60
+    assert speaker.wait(3, 75) == 0
+    speaker.minute = 421
+    assert speaker.wait(1, 75) == 1  # still going on in the morning
+    rig.conf.write_text(rig.conf.read_text().replace("play = critical", "play = off"))
+    assert speaker.wait(3, 50) == 1 and speaker.wait(3, 75) == 1
+
+
+def test_a_failed_sound_is_tried_again_after_a_minute(rig):
+    speaker = Speaker(rig, "play = warning\n")
+    speaker.broken = True
+    speaker.wait(3)
+    speaker.broken = False
+    assert speaker.wait(2) == 1
+
+
+def test_no_sound_for_a_unit_that_does_not_answer(rig):
+    speaker = Speaker(rig, "play = warning\n")
+    rig.step(50)
+    for _ in range(12):
+        rig.step(seconds=30, poll=False)
+        speaker.chime.tick()
+    assert rig.log() == [("appliance", 2)] and speaker.played == []
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [{"sound": {"play": "loud"}}, {"sound": {"repeat": 61}}, {"sound": {"repeat": "x"}},
+     {"sound": {"quiet": "25:00-07:00"}}, {"sound": {"quiet": "22-7"}}, {"sound": {"sound": "a b"}},
+     {"trend": {"t": "maybe"}}, {"trend": {"a b": "off"}}],
+)  # fmt: skip
+def test_bad_sound_and_trend_settings(bad):
+    with pytest.raises(SettingsError):
+        validate(bad)
+
+
+def test_an_alert_whose_log_entry_expired_can_be_heard_once_and_seen(rig):
+    raise_alert(rig)
+    with rig.store._db as db:
+        db.execute("UPDATE alert_level SET alert=NULL")
+        db.execute("DELETE FROM alert")
+    rig.store._add_columns()
+    assert Speaker(rig, "play = warning\n").wait(5) == 1
+    assert rig.store.mark_seen("t", 0, 5)

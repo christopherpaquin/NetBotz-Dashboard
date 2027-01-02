@@ -9,7 +9,7 @@ import urllib.error
 import urllib.request
 
 import pytest
-from conftest import JPEG, NOW, Appliance, document, motion, temperature
+from conftest import JPEG, NOW, Appliance, document, free_port, motion, temperature
 
 from netbotz_dashboard import server as server_module
 from netbotz_dashboard.__main__ import Unit
@@ -19,6 +19,7 @@ from netbotz_dashboard.settings import PageSettings, Settings
 from netbotz_dashboard.setup_env import complete_device, set_password
 
 CAM = "nbOwlEnc_0_CAMERA"
+PORT = free_port()
 
 
 @pytest.fixture
@@ -35,7 +36,7 @@ def two(cert, tmp_path, monkeypatch):
     conf = tmp_path / "conf"
     (conf / "devices").mkdir(parents=True)
     (conf / "config.env").write_text(
-        unit(fakes[0]) + "DASHBOARD_BIND=127.0.0.1\nDASHBOARD_PORT=8461\nDASHBOARD_USER=me\n"
+        unit(fakes[0]) + f"DASHBOARD_BIND=127.0.0.1\nDASHBOARD_PORT={PORT}\nDASHBOARD_USER=me\n"
         f"DASHBOARD_PASSWORD=pw\nDASHBOARD_CERT={cert[0]}\nDASHBOARD_KEY={cert[1]}\n"
         f"DATA_DIR={tmp_path}/data\n"
     )
@@ -57,7 +58,7 @@ def two(cert, tmp_path, monkeypatch):
 
     def call(path, body=None, method="GET", login="me:pw"):
         request = urllib.request.Request(
-            "https://127.0.0.1:8461" + path,
+            f"https://127.0.0.1:{PORT}" + path,
             data=None if body is None else json.dumps(body).encode(),
             method=method,
             headers={"Content-Type": "application/json"},
@@ -288,3 +289,27 @@ def test_camera_size_and_phone_order_are_settings_of_one_unit(two):
     assert code == 200 and saved["phone"] == new["phone"] and saved["layout"] == now["layout"]
     sizes = {c["id"]: c["size"] for c in call("/api/status")[1]["cameras"]}
     assert sizes == {f"{CAM}@main": "640x480", f"{CAM}@attic": "160x120"}
+
+
+def test_marking_an_alert_as_seen(two):
+    call, _, units, _ = two
+    path = "/d/attic/api/alert-seen"
+    units[1].app.store.record_alerts(NOW, [("nbTemp", "T", 1, "is x", 2, None)], [])
+    active = call("/api/status")[1]["alerts"]["active"]
+    assert set(active) == {"nbTemp@attic"}
+    body = {"sensor": "nbTemp", "alert": active["nbTemp@attic"]["alert"]}
+    assert call(path, body, "POST", login=None)[0] == 401
+    assert call("/api/alert-seen", body, "POST")[0] == 404  # belongs to one unit
+    assert call("/d/main/api/alert-seen", body, "POST")[0] == 409
+    assert call(path, {**body, "alert": True}, "POST")[0] == 400
+    assert call(path, {**body, "alert": 99}, "POST")[0] == 409
+    code, answer = call(path, body, "POST")
+    assert code == 200 and answer["active"]["nbTemp"]["seen_ms"]
+
+
+def test_trend_setting_works_on_the_overview(two):
+    call = two[0]
+    now = call("/api/status")[1]["settings"]
+    body = {"version": now["version"], "settings": {"trend": {"nbTemp@attic": "off"}}}
+    assert call("/api/settings", body, "PUT")[1]["trend"] == {"nbTemp@attic": "off"}
+    assert call("/d/attic/api/status")[1]["settings"]["trend"] == {}

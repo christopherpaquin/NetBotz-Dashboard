@@ -45,6 +45,7 @@ CHOICES: dict[tuple[str, str], tuple[str, ...]] = {
     ),
     ("camera", "rotate"): ("0", "90", "180", "270"),
     ("camera", "flip"): ("none", "horizontal", "vertical"),
+    ("sound", "play"): ("off", "critical", "warning"),
 }
 # On the overview page, @ and a unit id say which unit a widget is about.
 WIDGET_RE = re.compile(
@@ -53,7 +54,9 @@ WIDGET_RE = re.compile(
 )
 SENSOR_RE = re.compile(r"[A-Za-z0-9_.\-]{1,128}")
 SIZE_RE = re.compile(r"[0-9]{2,4}x[0-9]{2,4}")
-SECTIONS = ("display", "camera", "levels", "messages", "layout", "phone")
+SECTIONS = ("display", "camera", "levels", "messages", "sound", "trend", "layout", "phone")
+QUIET_RE = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]-([01][0-9]|2[0-3]):[0-5][0-9]")
+TREND_RE = re.compile(r"[A-Za-z0-9_.\-]{1,128}(@[a-z0-9][a-z0-9-]{0,31})?")
 COLUMNS, MAX_ROW, MAX_HEIGHT, MAX_WIDGETS = 12, 500, 40, 200
 BACKUPS = 10
 
@@ -77,11 +80,14 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
         "display": {"title", "time_zone"},
         "camera": {"refresh", "size"},
         "phone": {"order", "hidden"},
+        "sound": {"sound", "repeat", "quiet"},
     }
     clean: dict[str, dict[str, Any]] = {
         "display": {},
         "camera": {},
         "levels": {},
+        "sound": {},
+        "trend": {},
         "messages": {"all": "on", "appliance": "on", "pods": "on"},
         "layout": {},
         "phone": {},
@@ -116,6 +122,22 @@ def validate(data: Any) -> dict[str, dict[str, Any]]:
     if not SIZE_RE.fullmatch(size):
         raise SettingsError("size must look like 640x480")
     clean["camera"]["size"] = size
+    sound = str(sections["sound"].get("sound") or "")
+    if sound and not SENSOR_RE.fullmatch(sound):
+        raise SettingsError("[sound] sound must be the id of an audio alert")
+    repeat = str(sections["sound"].get("repeat") or 0)
+    if not re.fullmatch(r"[0-9]{1,2}", repeat) or int(repeat) > 60:
+        raise SettingsError("[sound] repeat must be 0 to 60 minutes")
+    quiet = str(sections["sound"].get("quiet") or "").replace(" ", "")
+    if quiet and not QUIET_RE.fullmatch(quiet):
+        raise SettingsError("[sound] quiet must look like 22:00-07:00")
+    clean["sound"].update(sound=sound, repeat=int(repeat), quiet=quiet)
+    if len(sections["trend"]) > MAX_WIDGETS:
+        raise SettingsError("too many trend settings")
+    for name, value in sections["trend"].items():
+        if not TREND_RE.fullmatch(str(name)) or value not in ("on", "off"):
+            raise SettingsError(f"[trend] {str(name)[:60]} must be on or off")
+        clean["trend"][name] = value
     for key in ("order", "hidden"):
         names = sections["phone"].get(key) or []
         names = names.split() if isinstance(names, str) else names

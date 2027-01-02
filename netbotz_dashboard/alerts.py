@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import threading
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -320,3 +321,70 @@ class Sender:
             except Exception:
                 log.exception("sending alerts failed")
                 delay = 60.0
+
+
+def is_quiet(span: str, minute: int) -> bool:
+    """Whether a minute of the day is within HH:MM-HH:MM, also over midnight."""
+    if not span:
+        return False
+    start, end = (int(t[:2]) * 60 + int(t[3:]) for t in span.split("-"))
+    return start <= minute < end if start <= end else minute >= start or minute < end
+
+
+def minute_of_day() -> int:
+    now = time.localtime()
+    return now.tm_hour * 60 + now.tm_min
+
+
+class Chime:
+    """Plays a sound on the unit's speaker while there is an alert that nobody
+    has marked as seen. Independent of Slack, with a thread of its own.
+
+    An alert sounds once, and again every `repeat` minutes if that is not 0.
+    During quiet hours nothing plays; what is still going on sounds afterwards.
+    """
+
+    RETRY_MS = 60_000
+
+    def __init__(
+        self,
+        store: Any,
+        settings: Any,
+        play: Callable[[str], None],
+        now_ms: Callable[[], int],
+        minute: Callable[[], int] = minute_of_day,
+    ) -> None:
+        self._store, self._settings, self._play = store, settings, play
+        self._now, self._minute = now_ms, minute
+        self._failed = 0
+
+    def tick(self) -> None:
+        chosen, now = self._settings.current()["sound"], self._now()
+        if chosen["play"] == "off" or is_quiet(chosen["quiet"], self._minute()):
+            return
+        if now - self._failed < self.RETRY_MS:
+            return
+        least, repeat = LEVELS.index(chosen["play"]), chosen["repeat"] * 60_000
+        due = [
+            (sensor, a["alert"])
+            for sensor, a in self._store.active_alerts().items()
+            # A unit that does not answer cannot play anything either.
+            if sensor != APPLIANCE and a["level"] >= least and not a["seen_ms"]
+            and (not a["sounded_ms"] or (repeat and now - a["sounded_ms"] >= repeat))
+        ]  # fmt: skip
+        if not due:
+            return
+        try:
+            self._play(chosen["sound"])
+        except Exception as exc:
+            self._failed = now
+            log.warning("could not play the alert sound: %s", exc)
+            return
+        self._store.mark_sounded(due, now)
+
+    def run(self, stop: threading.Event) -> None:
+        while not stop.wait(5):
+            try:
+                self.tick()
+            except Exception:
+                log.exception("checking for alert sounds failed")
